@@ -9,8 +9,8 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="fonts/fonts.css?v=4">
-<link rel="stylesheet" href="styles.css?v=4">
+<link rel="stylesheet" href="fonts/fonts.css?v=6">
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
 <a class="skip" href="#view">Bỏ qua điều hướng</a>
@@ -34,12 +34,13 @@
       <button class="iconbtn back" id="backBtn" hidden aria-label="Quay lại">←</button>
       <div class="filters" id="filters" role="group" aria-label="Bộ lọc">
         <div class="sheethead"><b>Bộ lọc</b><button class="btn sm" id="filterDone">Xong</button></div>
-        <label class="f"><span>Tỉnh/thành phố</span><select id="fProv"><option>Đang tải…</option></select></label>
-        <label class="f wide"><span>Cơ quan, đơn vị</span><select id="fUnit"><option>—</option></select></label>
+        <div class="f"><span id="lbProv">Tỉnh/thành phố</span><div class="combo" id="fProv"></div></div>
+        <div class="f wide"><span id="lbUnit">Cơ quan, đơn vị</span><div class="combo" id="fUnit"></div></div>
         <label class="f"><span>Kỳ đánh giá</span><select id="periodSel"></select></label>
       </div>
       <button class="btn ghost filterbtn" id="filterBtn" aria-label="Mở bộ lọc">⚲ Bộ lọc</button>
       <div class="topacts">
+        <a class="btn soft" href="#/quick" title="Báo cáo nhanh đơn vị của tôi">⚡ <span class="lb">Báo cáo nhanh</span></a>
         <a class="btn ghost" href="#/sync" id="syncBtn" title="Đồng bộ dữ liệu bochiso766">⟳ <span class="lb">Đồng bộ</span></a>
         <button class="iconbtn" id="themeBtn" title="Giao diện sáng/tối" aria-label="Đổi giao diện sáng/tối">◐</button>
       </div>
@@ -70,8 +71,9 @@
     <div id="moreList"></div>
   </div>
 </div>
+<dialog id="modal" aria-labelledby="modalTitle"><div class="mhead"><b id="modalTitle"></b><button class="iconbtn" id="modalClose" aria-label="Đóng">✕</button></div><div id="modalBody"></div></dialog>
 <div id="toast" role="status" aria-live="polite" hidden></div>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=6"></script>
 <script>
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>

@@ -14,6 +14,7 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fmt = (n, d = 2) => n == null || isNaN(n) ? '–' : Number(n).toLocaleString('vi-VN', { maximumFractionDigits: d });
+const fmt2 = n => n == null || isNaN(n) ? '–' : Number(n).toLocaleString('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtInt = n => n == null ? '–' : Math.round(n).toLocaleString('vi-VN');
 const sign = (n, d = 2) => n == null ? '' : (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n), d);
 const today = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD theo giờ máy
@@ -292,6 +293,8 @@ async function bochiBookmarklet() {
     const root = d.province && d.province.id;
     const yp = (d.periods || []).find(p => p.type === 'year'); const year = yp ? yp.year : new Date().getFullYear();
     const lv = {}; (d.units || []).forEach(u => lv[u.departmentId] = u.departmentLevel);
+    if (unit && !lv[unit]) unit = null; // đơn vị không thuộc tỉnh của tài khoản
+    if (!unit) { const us = document.getElementById('unit-select'); if (us && lv[us.value] && lv[us.value] !== 'PROVINCE_TOTAL') unit = us.value; } // đơn vị đang chọn trên trang bochiso766
     const pick = L => (unit && lv[unit] === L) ? unit : ((d.units || []).find(u => u.departmentLevel === L) || {}).departmentId;
     /* lịch sử điểm theo ngày của cả nhóm cùng cấp */
     const hist = {}; const G = d.groupOrder || [];
@@ -753,6 +756,71 @@ function tthcTable(rows, title, metric) {
     ${rows.map((r, i) => `<tr data-q="${esc((r.code + ' ' + r.name).toLowerCase())}"><td>${i + 1}</td><td class="l">${esc(r.code)}</td><td class="l wrapcell">${esc(r.name)}${r.note ? `<div class="tiny muted">${esc(r.note)}</div>` : ''}</td><td class="l wrapcell sm">${esc(r.field)}</td><td>${fmtInt(r.num)}</td><td>${fmtInt(r.den)}</td><td>${fmt(r.num / r.den * 100, 1)}%</td><td class="${r.miss ? 'bad' : ''}">${fmtInt(r.miss)}</td></tr>`).join('')}</table></div>
     <div class="tiny muted" style="margin-top:6px">Sắp theo số chưa đạt giảm dần: xử lý các thủ tục đầu bảng sẽ cải thiện điểm nhanh nhất.</div></div>`;
 }
+/* ---------- hộp thoại ---------- */
+function openModal(title, html) {
+  const d = $('#modal'); $('#modalTitle').textContent = title; $('#modalBody').innerHTML = html;
+  if (!d.open) { d.showModal ? d.showModal() : d.setAttribute('open', ''); }
+  $('#modalBody').scrollTop = 0;
+}
+function closeModal() { const d = $('#modal'); if (d.open) d.close ? d.close() : d.removeAttribute('open'); }
+/* Bảng thủ tục liên quan tới một chỉ tiêu: bấm vào con số trong bảng chỉ tiêu thành phần */
+function openTthcModal(x, unitId, mode = 'all') {
+  const led = ledgerFor(unitId); const uname = S.bochi?.unitIndex?.[unitId]?.[1] || '';
+  if (!led) {
+    openModal(x.name, emptyBox('Chưa có số liệu theo thủ tục cho đơn vị này',
+      `Bảng thủ tục chỉ lấy cho <b>đơn vị của bạn</b> khi đồng bộ bochiso766 (để không phát sinh lượt tính phí). Hiện đơn vị đã lấy: <b>${esc(S.bochi?.unitIndex?.[S.bochi?.ledger?.unit]?.[1] || 'chưa có')}</b>.`,
+      `<div class="row wrap" style="margin-top:10px">${unitId !== S.cfg.unitId ? `<button class="btn" data-setme="${unitId}" data-close-modal>Đặt làm đơn vị của tôi</button>` : ''}<a class="btn ghost" href="#/sync" data-close-modal>⟳ Đồng bộ lại</a></div>`));
+    return;
+  }
+  const rows = ledgerRows(led, x.code) || [];
+  const st = { tab: mode === 'miss' ? 'miss' : 'all', sort: mode === 'num' ? 'num' : mode === 'den' ? 'den' : 'miss', dir: -1, q: '', f: '', page: 0, per: 25 };
+  const fields = [...new Set(rows.map(r => r.field))].sort((a, b) => a.localeCompare(b, 'vi'));
+  const tot = rows.reduce((a, r) => [a[0] + r.num, a[1] + r.den], [0, 0]);
+  const off = x.den != null && (tot[0] !== x.num || tot[1] !== x.den);
+  const nMiss = rows.filter(r => r.miss > 0).length;
+  const head = `<div class="tiny muted" style="margin-bottom:8px">${esc(uname)} · ${esc(curPeriod().label)} · số liệu theo thủ tục ngày ${esc((led.date || '').split('-').reverse().join('/'))}</div>
+    <div class="kpis mk">
+      <div class="kpi"><div class="kl">Số liệu Cổng (tính điểm)</div><div class="kv">${fmtInt(x.num)} <small>/ ${fmtInt(x.den)}</small></div><div class="ks">${fmt(x.ratio)}% · ${fmt(x.s)}/${fmt(x.mx)} điểm</div></div>
+      <div class="kpi"><div class="kl">Theo thủ tục thực tế</div><div class="kv">${fmtInt(tot[0])} <small>/ ${fmtInt(tot[1])}</small></div><div class="ks">${rows.length} thủ tục</div></div>
+      <div class="kpi"><div class="kl">Chưa đạt</div><div class="kv bad">${fmtInt(tot[1] - tot[0])}</div><div class="ks">ở ${nMiss} thủ tục</div></div></div>
+    ${off ? `<details class="warnnote"><summary>⚠ Vì sao hai số khác nhau?</summary><div class="small">Cổng DVCQG tính chỉ tiêu này trên <b>danh mục thủ tục/dịch vụ</b> (gồm cả thủ tục chưa phát sinh hồ sơ hoặc tính theo quy tắc riêng), còn bảng dưới đây là <b>hồ sơ thực tế theo từng thủ tục</b>. Dùng bảng để biết thủ tục nào cần xử lý trước.</div></details>` : ''}
+    <div class="row wrap" style="margin:10px 0">
+      <div class="seg mini" id="mTabs"><button data-tab="all">Tất cả (${rows.length})</button><button data-tab="miss">Còn chưa đạt (${nMiss})</button><button data-tab="ok">Đã đủ (${rows.length - nMiss})</button></div>
+      <input id="mQ" type="search" class="grow" placeholder="🔍 Mã hoặc tên thủ tục" style="min-width:180px">
+      <select id="mF"><option value="">Tất cả lĩnh vực</option>${fields.map(f => `<option>${esc(f)}</option>`).join('')}</select>
+      <button class="btn ghost" id="mXl">⤓ Excel</button></div>
+    <div id="mTable"></div>`;
+  openModal(x.name, head);
+  const cols = [['code', 'Mã', 'l'], ['name', 'Thủ tục', 'l'], ['field', 'Lĩnh vực', 'l'], ['num', 'Đạt', ''], ['den', 'Tổng', ''], ['ratio', 'Tỷ lệ', ''], ['miss', 'Chưa đạt', '']];
+  const val = (r, k) => k === 'ratio' ? r.num / r.den : r[k];
+  const list = () => {
+    const q = norm(st.q).trim();
+    return rows.filter(r => (st.tab === 'all' || (st.tab === 'miss' ? r.miss > 0 : r.miss === 0)) && (!st.f || r.field === st.f) && (!q || norm(r.code + ' ' + r.name).includes(q)))
+      .sort((a, b) => { const va = val(a, st.sort), vb = val(b, st.sort); return (typeof va === 'string' ? va.localeCompare(vb, 'vi') : va - vb) * st.dir; });
+  };
+  const draw = () => {
+    $$('#mTabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === st.tab));
+    const L = list(); const pages = Math.max(1, Math.ceil(L.length / st.per)); st.page = Math.min(st.page, pages - 1);
+    const P = L.slice(st.page * st.per, (st.page + 1) * st.per); const sum = L.reduce((a, r) => [a[0] + r.num, a[1] + r.den], [0, 0]);
+    $('#mTable').innerHTML = L.length ? `<div class="scroll" style="max-height:none"><table class="mt"><thead><tr><th>#</th>${cols.map(([k, t, c]) => `<th class="clk ${c}" data-s="${k}">${t}${st.sort === k ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`).join('')}</tr></thead><tbody>
+      <tr class="sumrow"><td></td><td class="l" colspan="3"><b>Cộng · ${L.length} thủ tục</b></td><td><b>${fmtInt(sum[0])}</b></td><td><b>${fmtInt(sum[1])}</b></td><td><b>${fmt(sum[1] ? sum[0] / sum[1] * 100 : 0, 1)}%</b></td><td><b>${fmtInt(sum[1] - sum[0])}</b></td></tr>
+      ${P.map((r, i) => `<tr><td>${st.page * st.per + i + 1}</td><td class="l">${esc(r.code)}</td><td class="l wrapcell">${esc(r.name)}${r.note ? `<div class="tiny muted">${esc(r.note)}</div>` : ''}</td><td class="l wrapcell sm">${esc(r.field)}</td><td>${fmtInt(r.num)}</td><td>${fmtInt(r.den)}</td><td>${fmt(r.num / r.den * 100, 1)}%</td><td class="${r.miss ? 'bad' : 'good'}"><b>${r.miss ? fmtInt(r.miss) : '✓'}</b></td></tr>`).join('')}</tbody></table></div>
+      <div class="between small" style="margin-top:10px;flex-wrap:wrap"><span class="muted">Hiển thị ${st.page * st.per + 1}–${st.page * st.per + P.length} / ${L.length} thủ tục</span>
+      <span class="row"><select id="mPer">${[25, 50, 100].map(n => `<option ${n === st.per ? 'selected' : ''}>${n}</option>`).join('')}</select><span class="muted">/trang</span>
+      <button class="btn ghost sm" data-pg="-1" ${st.page ? '' : 'disabled'}>‹</button><span>Trang ${st.page + 1}/${pages}</span><button class="btn ghost sm" data-pg="1" ${st.page < pages - 1 ? '' : 'disabled'}>›</button></span></div>`
+      : emptyBox('Không có thủ tục phù hợp', 'Đổi thẻ lọc, lĩnh vực hoặc ô tìm kiếm.');
+  };
+  draw();
+  const mb = $('#modalBody');
+  mb.onclick = e => {
+    const t = e.target.closest('[data-tab]'); if (t) { st.tab = t.dataset.tab; st.page = 0; draw(); return; }
+    const s = e.target.closest('[data-s]'); if (s) { const k = s.dataset.s; if (st.sort === k) st.dir = -st.dir; else { st.sort = k; st.dir = ['code', 'name', 'field'].includes(k) ? 1 : -1; } draw(); return; }
+    const pg = e.target.closest('[data-pg]'); if (pg) { st.page += +pg.dataset.pg; draw(); }
+  };
+  mb.onchange = e => { if (e.target.id === 'mF') { st.f = e.target.value; st.page = 0; draw(); } if (e.target.id === 'mPer') { st.per = +e.target.value; st.page = 0; draw(); } };
+  $('#mQ').oninput = e => { st.q = e.target.value; st.page = 0; draw(); };
+  $('#mXl').onclick = () => download(`thu-tuc-${x.code}.csv`, csv([['Mã', 'Thủ tục', 'Lĩnh vực', 'Đạt', 'Tổng', 'Tỷ lệ %', 'Chưa đạt'], ...list().map(r => [r.code, r.name, r.field, r.num, r.den, Math.round(r.num / r.den * 1000) / 10, r.miss])]));
+}
 function bindTthcSearch() {
   const q = $('#tthcQ'); if (!q) return;
   q.oninput = () => { const v = q.value.trim().toLowerCase(); $$('#tthcT tr[data-q]').forEach(tr => tr.hidden = v && !tr.dataset.q.includes(v)); };
@@ -855,10 +923,12 @@ V.group.after = async (args) => {
       return;
     }
     box.innerHTML = `<div class="card"><div class="between"><h2>Kết quả các chỉ tiêu thành phần</h2><div class="row"><a class="btn soft sm" href="#/sim/${id}">Giả lập</a><button class="btn ghost sm" id="mX">⤓ Excel</button></div></div>
-      ${led ? '<div class="tiny muted" style="margin-bottom:6px">Bấm vào một chỉ tiêu có dấu ›  để xem từng thủ tục làm mất điểm.</div>' : `<div class="tiny muted" style="margin-bottom:6px">${S.bochi.ledger ? 'Danh sách theo thủ tục chỉ có cho đơn vị của bạn.' : 'Đồng bộ lại bochiso766 để xem danh sách theo thủ tục.'}</div>`}
+      <div class="tiny muted" style="margin-bottom:6px">${led ? 'Bấm vào <span class="numlink">con số</span> (số lượng đạt, tổng số, chưa đạt) để mở bảng thủ tục liên quan.' : S.bochi.ledger ? 'Bảng thủ tục chỉ có cho đơn vị của bạn (đơn vị đã chọn khi đồng bộ).' : 'Đồng bộ lại bochiso766 để bấm vào con số và xem bảng thủ tục.'}</div>
       <div class="scroll"><table><tr><th class="l">Chỉ tiêu</th><th>Số lượng đạt</th><th>Tổng số</th><th>Tỷ lệ</th><th>Điểm</th><th>Tối đa</th><th>Chưa đạt</th></tr>
-      ${grp.metrics.map(x => { const can = led && LEDGER[x.code] && x.app; const miss = x.app && x.s != null ? x.mx - x.s : null; return `<tr ${can ? `data-metric="${x.code}" class="clk"` : ''}><td class="l wrapcell">${can ? '› ' : ''}${esc(x.name)}${x.target < 1 ? `<div class="tiny muted">Ngưỡng đủ điểm ${Math.round(x.target * 100)}%</div>` : ''}${!x.app ? '<div class="tiny muted">Không áp dụng cho cấp này</div>' : ''}</td>
-        <td>${x.num != null ? fmtInt(x.num) : '–'}</td><td>${x.den != null ? fmtInt(x.den) : '–'}</td><td>${x.ratio != null ? fmt(x.ratio) + '%' : '–'}</td><td class="good">${x.s != null ? fmt(x.s) : '–'}</td><td>${fmt(x.mx)}</td><td class="${miss > 0.004 ? 'bad' : ''}"><b>${miss != null ? fmt(miss) : '–'}</b></td></tr>`; }).join('')}
+      ${grp.metrics.map(x => { const can = LEDGER[x.code] && x.app && x.den != null; const miss = x.app && x.s != null ? x.mx - x.s : null;
+        const nl = (v, mode, txt) => v == null ? '–' : can ? `<button class="numlink" data-mx="${x.code}" data-mode="${mode}" title="Xem thủ tục liên quan">${txt}</button>` : txt;
+        return `<tr><td class="l wrapcell">${esc(x.name)}${x.target < 1 ? `<div class="tiny muted">Ngưỡng đủ điểm ${Math.round(x.target * 100)}%</div>` : ''}${!x.app ? '<div class="tiny muted">Không áp dụng cho cấp này</div>' : ''}</td>
+        <td>${nl(x.num, 'num', fmtInt(x.num))}</td><td>${nl(x.den, 'den', fmtInt(x.den))}</td><td>${x.ratio != null ? fmt(x.ratio) + '%' : '–'}</td><td class="good">${x.s != null ? fmt(x.s) : '–'}</td><td>${fmt(x.mx)}</td><td class="${miss > 0.004 ? 'bad' : ''}"><b>${miss != null && x.den != null && x.num != null ? nl(miss, 'miss', fmt(miss)) : miss != null ? fmt(miss) : '–'}</b>${miss > 0.004 && x.den ? `<div class="tiny muted">${fmtInt(x.den - x.num)} chưa đạt</div>` : ''}</td></tr>`; }).join('')}
       <tr style="background:var(--pri-2)"><td class="l"><b>Cộng nhóm</b></td><td></td><td></td><td></td><td><b>${fmt(grp.s)}</b></td><td><b>${fmt(grp.mx)}</b></td><td><b>${fmt(grp.mx - grp.s)}</b></td></tr></table></div></div><div id="tthcBox"></div>`;
     $('#mX').onclick = () => download(`chi-tieu-${grp.g}-${shortName(name).replace(/\s+/g, '-')}.csv`, csv([['Chỉ tiêu', 'Số lượng đạt', 'Tổng số', 'Tỷ lệ %', 'Điểm', 'Tối đa', 'Chưa đạt'], ...grp.metrics.map(x => [x.name, x.num, x.den, x.ratio, x.s, x.mx, x.app && x.s != null ? Math.round((x.mx - x.s) * 100) / 100 : ''])]));
   };
@@ -868,8 +938,8 @@ V.group.after = async (args) => {
   el.onclick = e => {
     const t = e.target.closest('[data-gtab]'); if (t) { UI.gtab = t.dataset.gtab; $$('[data-gtab]').forEach(b => b.classList.toggle('on', b === t)); drawMain(); return; }
     if (e.target.closest('[data-close-tthc]')) { $('#tthcBox').innerHTML = ''; return; }
-    const mr = e.target.closest('[data-metric]');
-    if (mr) { const x = grp.metrics.find(y => y.code === mr.dataset.metric); const rows = ledgerRows(led, x.code) || []; $('#tthcBox').innerHTML = tthcTable(rows, x.name, x); bindTthcSearch(); $('#tthcCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    const nb = e.target.closest('[data-mx]');
+    if (nb) { const x = grp.metrics.find(y => y.code === nb.dataset.mx); openTthcModal(x, id, nb.dataset.mode); }
   };
 };
 
@@ -1023,6 +1093,165 @@ V.suggest.after = async (args) => {
         <div class="small">Cần thêm <b>${fmtInt(m.need)}</b> hồ sơ/thủ tục để đạt đủ ${fmt(m.mx)} điểm · mỗi hồ sơ <b class="good">${sign(m.gain, 4)}</b> điểm</div>` : '<div class="small muted">Chỉ tiêu không tính theo số hồ sơ.</div>'}
       <div class="row wrap noprint" style="margin-top:auto"><button class="btn ghost sm" data-addtodo="${esc(m.name)}${m.need ? ` — thêm ${fmtInt(m.need)} hồ sơ` : ''}">+ Việc cần làm</button>${m.den ? `<a class="btn soft sm" href="#/sim/${id}">⚖︎ Mô phỏng</a>` : ''}${g ? `<a class="btn soft sm" href="#/group/${id}/${g}">Chi tiết ›</a>` : ''}</div></article>`; }).join('')}</div>`
       : emptyBox('Không mất điểm chỉ tiêu nào 🎉', 'Đơn vị đang đạt tối đa ở mọi chỉ tiêu có dữ liệu.'));
+};
+
+/* ================= BÁO CÁO NHANH ================= */
+const HINTS = {
+  ONLINE_SERVICE_HAS_DOSSIER: 'Rà các dịch vụ công chưa có hồ sơ; hướng dẫn người dân nộp trực tuyến.',
+  SYNCED_WITH_DVCQG_PERSONAL_STORAGE: 'Đồng bộ kết quả số hoá lên kho dữ liệu cá nhân trên Cổng DVCQG.',
+  FORMALITY_FEE_DOSSIER: 'Cập nhật đúng danh mục TTHC có phí, lệ phí trên Cổng.',
+  FORMALITY_ONLINE_PAYMENT: 'Hướng dẫn thanh toán trực tuyến cho các TTHC có phí, lệ phí còn chưa có giao dịch.',
+  DOSSIER_ONLINE_PAYMENT: 'Ưu tiên thu phí, lệ phí qua thanh toán trực tuyến tại bộ phận một cửa.',
+  REUSED_DIGITIZED_DATA: 'Khai thác lại giấy tờ đã số hoá thay vì yêu cầu người dân nộp lại.',
+  ON_TIME_AHEAD_OF_SCHEDULE: 'Theo dõi hồ sơ sắp đến hạn; xử lý dứt điểm hồ sơ quá hạn.',
+  ORIGINAL_RESULT_AVAILABLE: 'Cấp kết quả giải quyết điện tử cho các hồ sơ đã giải quyết.',
+  SO_HOA_GIAY_TO_GIAI_QUYET: 'Số hoá đầy đủ thành phần hồ sơ ngay khi tiếp nhận.',
+  CITIZEN_DATA_CONNECTED_FORMALITY: 'Triển khai kết nối dữ liệu dân cư cho các TTHC còn thiếu.',
+  CITIZEN_DATA_CONNECTED_DOSSIER: 'Khai thác dữ liệu dân cư khi tiếp nhận hồ sơ.',
+  DOSSIER_ONLINE_CHANNEL: 'Hướng dẫn, hỗ trợ người dân nộp hồ sơ trực tuyến tại bộ phận một cửa.',
+  DOSSIER_SYNC: 'Kiểm tra việc đồng bộ hồ sơ lên Cổng DVCQG.',
+};
+const MSHORT = { ON_TIME_AHEAD_OF_SCHEDULE: 'đúng hạn', ORIGINAL_RESULT_AVAILABLE: 'kết quả điện tử', SO_HOA_GIAY_TO_GIAI_QUYET: 'số hoá hồ sơ', REUSED_DIGITIZED_DATA: 'tái sử dụng dữ liệu', SYNCED_WITH_DVCQG_PERSONAL_STORAGE: 'kho dữ liệu cá nhân', CITIZEN_DATA_CONNECTED_DOSSIER: 'dữ liệu dân cư', DOSSIER_ONLINE_PAYMENT: 'thanh toán trực tuyến', DOSSIER_ONLINE_CHANNEL: 'nộp trực tuyến', FORMALITY_ONLINE_PAYMENT: 'thanh toán trực tuyến' };
+/* điểm mất theo từng thủ tục (ước tính): chia phần điểm mất của mỗi chỉ tiêu cho các thủ tục theo số hồ sơ chưa đạt */
+function tthcLoss(det, led) {
+  const loss = {};
+  for (const g of det.groups) for (const m of g.metrics) {
+    const key = LEDGER[m.code]; if (!key || !m.app || m.den == null || m.mx - m.s < 0.005) continue;
+    if (key === 'oc:ONLINE_SERVICE_HAS_DOSSIER' || m.code === 'FORMALITY_FEE_DOSSIER') continue; // tính theo danh mục, không gán được cho thủ tục
+    const rows = (ledgerRows(led, m.code) || []).filter(r => r.miss > 0); if (!rows.length) continue;
+    const per = key === 'tthc-paid' ? m.mx / (m.den * m.target) : perDossier(m);
+    const raw = rows.map(r => r.miss * per); const S = raw.reduce((a, b) => a + b, 0); const k = S > m.mx - m.s ? (m.mx - m.s) / S : 1;
+    rows.forEach((r, i) => { const L = loss[r.code] || (loss[r.code] = { code: r.code, name: r.name, field: r.field, pts: 0, why: [] }); L.pts += raw[i] * k; L.why.push(key === 'tthc-paid' ? 'chưa có giao dịch thanh toán trực tuyến' : `${fmtInt(r.miss)} hồ sơ mất điểm ${MSHORT[m.code] || m.name}`); });
+  }
+  return Object.values(loss).sort((a, b) => b.pts - a.pts);
+}
+const ring = (pct, color) => `<svg viewBox="0 0 64 64" class="ring" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="var(--chip)" stroke-width="7"/><circle cx="32" cy="32" r="26" fill="none" stroke="${color}" stroke-width="7" stroke-linecap="round" pathLength="100" stroke-dasharray="${Math.max(0.5, pct)} 100" transform="rotate(-90 32 32)"/><text x="32" y="36.5" text-anchor="middle" font-size="13" font-weight="700" fill="var(--ink)">${Math.round(pct)}%</text></svg>`;
+function spark(vals, invert, color = '#5b5bd6') {
+  const v = vals.filter(x => x != null); if (v.length < 2) return '';
+  const W = 280, H = 54, lo = Math.min(...v), hi = Math.max(...v), rg = hi - lo || 1;
+  const pts = vals.map((x, i) => x == null ? null : [i / (vals.length - 1) * (W - 8) + 4, invert ? 6 + (x - lo) / rg * (H - 12) : H - 6 - (x - lo) / rg * (H - 12)]).filter(Boolean);
+  const last = pts[pts.length - 1];
+  return `<svg viewBox="0 0 ${W} ${H}" class="spark" preserveAspectRatio="none"><polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><circle cx="${last[0]}" cy="${last[1]}" r="3.5" fill="${color}"/></svg>`;
+}
+const rate100 = s => s >= 90 ? ['Xuất sắc', 'q4'] : s >= 80 ? ['Tốt', 'q3'] : s >= 70 ? ['Khá', 'q2'] : s >= 50 ? ['Trung bình', 'q1'] : ['Yếu', 'q0'];
+
+V.quick = async () => `<div id="qk">${loading()}</div>`;
+V.quick.after = async (args) => {
+  const id = args[0] && args[0] !== 'me' ? args[0] : S.cfg.unitId; const p = curPeriod(), el = $('#qk');
+  if (!id) { el.innerHTML = emptyBox('Chưa chọn đơn vị', 'Gõ tên tỉnh và đơn vị ở thanh lọc phía trên.'); return; }
+  /* số liệu công khai mới nhất (để đối chiếu) */
+  let pub = null;
+  try { if (id === S.cfg.provinceId) pub = (await getProvinces(p)).list.find(x => x.id === id); else pub = (await getUnits(S.cfg.provinceId, p)).all.find(x => x.id === id); } catch { }
+  const det = S.bochi ? unitDetail(p.id, id) : null; const level = levelOf(id);
+  if (!det || !['COMMUNE', 'PROVINCE'].includes(level)) {
+    el.innerHTML = (pub ? kpis([{ l: 'Tổng điểm', v: fmt(pub.score), s: esc(p.label), tone: 'pri' }, { l: 'Xếp hạng', v: String(pub.rank), s: esc(pub.name) }]) : '') + needBochi();
+    return;
+  }
+  const name = S.bochi.unitIndex[id]?.[1] || pub?.name || '';
+  const hs = histOf(id); const isYear = p.id.startsWith('year-') && hs && hs.days.length;
+  const mxOf = g => det.groups.find(x => x.g === g)?.mx;
+  /* chọn ngày xem (theo lịch sử kỳ năm) */
+  let V0;
+  if (isYear) {
+    const days = hs.days; let di = days.findIndex(d => d[0] === UI.qDate); if (di < 0) di = days.length - 1;
+    const d = days[di], row = d[1][hs.pos];
+    const cohort = hs.H.ids.map((uid, i) => d[1][i] && levelOf(uid) === level ? { id: uid, name: S.bochi.unitIndex[uid]?.[1] || uid, score: d[1][i][0], rank: d[1][i][1] } : null).filter(Boolean).sort((a, b) => a.rank - b.rank || b.score - a.score);
+    const back = n => { const t = new Date(d[0]); t.setDate(t.getDate() - n); const k = t.toLocaleDateString('sv-SE'); for (let j = di - 1; j >= 0; j--) if (days[j][0] <= k) return days[j][1][hs.pos]; return null; };
+    V0 = { date: d[0], di, days, score: row[0], rank: row[1], cohort, prev: di > 0 ? days[di - 1][1][hs.pos] : null, wk: back(7),
+      groups: hs.H.groups.map((g, k) => ({ g, s: row[2 + k], mx: mxOf(g) })).filter(x => x.mx != null) };
+  } else {
+    const peers = peerTotals(p.id, level); const me = peers.find(x => x.id === id);
+    V0 = { date: null, score: det.total, rank: me?.rank, cohort: peers, prev: null, wk: null, groups: det.groups.map(g => ({ g: g.g, s: g.s, mx: g.mx })) };
+  }
+  const n = V0.cohort.length, [rl, rc] = rate100(V0.score);
+  const above = V0.cohort.filter(x => x.score > V0.score).sort((a, b) => a.score - b.score)[0];
+  const nextLv = V0.score < 80 ? ['Tốt', 80] : V0.score < 90 ? ['Xuất sắc', 90] : null;
+  // dRank(trước, nay): số hạng nhỏ hơn là tốt hơn → nay < trước = lên hạng (▲)
+  const dRank = (a, b) => { if (!a || !b) return ''; const up = a[1] - b[1]; return up > 0 ? `<b class="up">▲${up}</b>` : up < 0 ? `<b class="dn">▼${-up}</b>` : '<b>=</b>'; };
+  const dScore = (a, b) => { if (!a || !b) return '—'; const d = Math.round((a[0] - b[0]) * 100) / 100; return d === 0 ? '0,00đ' : `${d > 0 ? '+' : '−'}${fmt2(Math.abs(d))}đ`; };
+  const cur = [V0.score, V0.rank];
+  /* nhóm: mất nhiều nhất */
+  const lostMax = Math.max(...V0.groups.map(g => g.mx - g.s));
+  /* hồ sơ trong kỳ (theo công thức Cổng) */
+  const M = code => det.groups.flatMap(g => g.metrics).find(m => m.code === code);
+  const mOn = M('ON_TIME_AHEAD_OF_SCHEDULE'), mCh = M('DOSSIER_ONLINE_CHANNEL'), mPay = M('DOSSIER_ONLINE_PAYMENT');
+  const mSat = M('DOSSIER_RECEIVING_SATISFACTION'); // hài lòng trong tiếp nhận, giải quyết TTHC (mẫu số = hồ sơ tiếp nhận)
+  /* xếp hạng trong kỳ */
+  let rk = null;
+  if (isYear) { const R = V0.days.slice(0, V0.di + 1).map(d => [d[0], d[1][hs.pos][1]]); const worst = R.reduce((a, b) => b[1] > a[1] ? b : a), best = R.reduce((a, b) => b[1] < a[1] ? b : a); /* lấy ngày đầu tiên đạt mức đó */ rk = { worst, best, vals: R.slice(-60).map(r => r[1]) }; }
+  /* vị trí */
+  const ci = V0.cohort.findIndex(x => x.id === id);
+  const posRows = []; const add = i => { if (i >= 0 && i < n && !posRows.includes(i)) posRows.push(i); };
+  add(0); for (let i = ci - 3; i <= ci + 3; i++) add(i); add(n - 1); posRows.sort((a, b) => a - b);
+  /* ưu tiên, thủ tục mất điểm */
+  const sg = suggestions(det).slice(0, 3);
+  const led = ledgerFor(id); const tl = led ? tthcLoss(det, led) : [];
+  const recover = tl.reduce((a, x) => a + x.pts, 0);
+  const ifNo = tl.length ? rankWith(peerTotals(p.id, level), id, det.total + recover) : null;
+  const stale = pub && hs && Math.abs(pub.score - hs.days[hs.days.length - 1][1][hs.pos][0]) > 0.009;
+  /* đầu trang */
+  setTitle(name);
+  setSub(`${esc(p.label)}${V0.date ? ' · ' + V0.date.split('-').reverse().join('/') : ''} · ${level === 'COMMUNE' ? 'xã, phường' : 'sở, ngành'} · ${esc(S.bochi.province?.name || '')}`);
+  setActs(`${isYear ? `<label class="dpick"><span>Ngày xem</span><input type="date" id="qDate" min="${V0.days[0][0]}" max="${V0.days[V0.days.length - 1][0]}" value="${V0.date}"></label>` : ''}<button class="btn ghost" id="qPrint">⎙ In</button><button class="btn" id="qShare">↗ Chia sẻ</button>`);
+  const per = PERIODS.filter(x => S.bochi.snaps[x.id]);
+  el.innerHTML = `${stale ? `<div class="card warnnote2 small">⚠ Cổng DVCQG hiện ghi <b>${fmt(pub.score)} điểm, hạng ${pub.rank}</b>; dữ liệu chi tiết dưới đây theo lần đồng bộ bochiso766 ngày ${new Date(S.bochi.at).toLocaleDateString('vi-VN')}. <a href="#/sync">Đồng bộ lại</a> để cập nhật.</div>` : ''}
+  <div class="qgrid">
+   <div class="qcol">
+    <section class="qhero"><div class="between"><span>Điểm</span><span>Hạng</span></div>
+      <div class="between" style="align-items:flex-end"><div><span class="qbig">${fmt2(V0.score)}</span><small>/100</small></div><div><span class="qbig">${V0.rank}</span><small>/${n}</small></div></div>
+      <div class="row wrap" style="gap:8px;margin:8px 0"><span class="qtag ${rc}">Xếp loại: ${rl}</span></div>
+      <div class="row wrap" style="gap:8px"><span class="qchip">Hôm qua ${dScore(cur, V0.prev)} ${dRank(V0.prev, cur)}</span><span class="qchip">7 ngày ${dScore(cur, V0.wk)} ${dRank(V0.wk, cur)}</span></div>
+      <div class="qgaps"><div><b>${V0.rank > 1 ? fmt2(V0.cohort[0].score - V0.score) + 'đ' : '—'}</b><span>cách hạng 1</span></div><div><b>${above ? fmt2(above.score - V0.score) + 'đ' : '—'}</b><span>${above ? 'lên hạng ' + above.rank : 'đang dẫn đầu'}</span></div><div><b>${nextLv ? fmt2(nextLv[1] - V0.score) + 'đ' : '—'}</b><span>${nextLv ? 'đến ' + nextLv[0] : 'Xuất sắc'}</span></div></div></section>
+    <section class="card"><div class="between"><h2>6 nhóm chỉ tiêu</h2><span class="tiny muted">chạm để xem chi tiết</span></div>
+      <div class="qrings">${V0.groups.map(g => { const pct = g.mx ? g.s / g.mx * 100 : 0, lost = g.mx - g.s; return `<button class="qring ${UI.qGroup === g.g ? 'on' : ''}" data-qg="${g.g}">${lost === lostMax && lost > 0.004 ? '<em>mất nhiều</em>' : ''}${ring(pct, gm(g.g).c)}<b>${fmt2(g.s)}<small>/${fmt(g.mx)}</small></b><span>${esc(gm(g.g).t)}</span><i class="${lost > 0.004 ? 'bad' : 'good'}">${lost > 0.004 ? '−' + fmt2(lost) + 'đ' : 'đủ điểm'}</i></button>`; }).join('')}</div>
+      <div id="qgDetail"></div></section>
+    <section class="card"><h2>Hồ sơ trong kỳ</h2><div class="qstats">
+      <div><b>${mSat?.den != null ? fmtInt(mSat.den) : mOn?.den != null ? fmtInt(mOn.den) : '—'}</b><span>hồ sơ tiếp nhận</span></div>
+      <div><b>${mOn?.ratio != null ? fmt(mOn.ratio, 1) + '%' : '—'}</b><span>đúng hạn</span></div>
+      <div><b>${mCh?.ratio != null ? fmt(mCh.ratio, 1) + '%' : '—'}</b><span>nộp trực tuyến</span></div>
+      <div><b>${mPay?.ratio != null ? fmt(mPay.ratio, 1) + '%' : '—'}</b><span>thanh toán trực tuyến</span></div>
+      <div><b>${mSat?.ratio != null ? fmt(mSat.ratio, 1) + '%' : '—'}</b><span>hài lòng</span></div></div></section>
+   </div>
+   <div class="qcol">
+    <div class="qper">${per.map(x => `<button class="${x.id === p.id ? 'on' : ''}" data-per="${x.id}">${esc(x.label.replace('/' + new Date().getFullYear(), ''))}</button>`).join('')}</div>
+    ${rk ? `<section class="card"><h2>Xếp hạng trong kỳ</h2><div class="qrk"><div><b class="bad">${rk.worst[1]}</b><span>Thấp nhất · ${ddmm(rk.worst[0])}</span></div><div class="cur"><b>${V0.rank}</b><span>Hiện tại</span></div><div><b class="good">${rk.best[1]}</b><span>Cao nhất · ${ddmm(rk.best[0])}</span></div></div>${spark(rk.vals, true)}</section>` : ''}
+    <section class="card"><div class="between"><h2>Vị trí trong ${n} ${level === 'COMMUNE' ? 'xã, phường' : 'sở, ngành'}</h2><span class="tiny muted">điểm · chênh</span></div>
+      <div class="qpos">${posRows.map((i, k) => (k && i - posRows[k - 1] > 1 ? '<div class="gapdots">• • •</div>' : '') + `<a class="${i === ci ? 'me' : ''} ${i === 0 ? 'top' : ''}" href="#/quick/${V0.cohort[i].id}"><span class="r">${V0.cohort[i].rank}</span><span class="n">${esc(V0.cohort[i].name)}</span><b>${fmt2(V0.cohort[i].score)}</b><i class="${V0.cohort[i].score - V0.score > 0.004 ? 'good' : V0.cohort[i].score - V0.score < -0.004 ? 'bad' : ''}">${i === ci ? '—' : (V0.cohort[i].score - V0.score >= 0 ? '+' : '−') + fmt2(Math.abs(V0.cohort[i].score - V0.score)) + 'đ'}</i></a>`).join('')}</div></section>
+    <section class="card"><h2>Ưu tiên</h2>${sg.length ? sg.map((m, i) => { const hard = !m.need ? 'khó' : m.code.startsWith('FORMALITY') || m.need > 100 ? 'khó' : m.need > 20 ? 'vừa' : 'dễ'; return `<div class="qpri"><span class="no">${i + 1}</span><div class="grow"><b>${esc(m.name)}</b><div class="tiny muted">${esc(gm(det.groups.find(g => g.label === m.group)?.g).s || m.group)}${m.need ? ` · thêm ~${fmtInt(m.need)}` : ''} · ${hard}</div>${HINTS[m.code] ? `<div class="small">Gợi ý: ${HINTS[m.code]}</div>` : ''}</div><b class="good">+${fmt2(m.lost)}đ</b></div>`; }).join('') : '<div class="small muted">Không mất điểm chỉ tiêu nào 🎉</div>'}
+      <a class="btn ghost sm" href="#/suggest/${id}" style="margin-top:6px">Xem tất cả gợi ý ›</a></section>
+   </div>
+   <div class="qcol">
+    <section class="card"><div class="between"><h2>TTHC mất điểm nhiều nhất</h2>${led ? `<a class="tiny" href="#/tthc/${id}">xem đủ ›</a>` : ''}</div>
+      ${led ? (tl.length ? tl.slice(0, 6).map((t, i) => `<details class="qtt"><summary><span class="no">${i + 1}</span><span class="grow"><b>${esc(t.name)}</b><span class="tiny muted">${esc(t.why.slice(0, 2).join(' · '))}</span></span><b class="bad">−${fmt2(t.pts)}đ</b></summary><div class="tiny muted">Mã ${esc(t.code)} · ${esc(t.field)}${t.why.length > 2 ? ' · ' + esc(t.why.slice(2).join(' · ')) : ''}</div></details>`).join('')
+        + `<div class="qifno">Nếu không mất điểm ở các thủ tục này: <b>+${fmt(recover)}đ</b>, hạng <b>${ifNo}</b> (ước tính)</div>` : '<div class="small muted">Không có thủ tục nào làm mất điểm.</div>')
+        : emptyBox('Chưa có số liệu theo thủ tục', `Phần này chỉ có cho đơn vị đã chọn khi đồng bộ bochiso766${S.bochi.ledger ? ` (hiện là ${esc(S.bochi.unitIndex[S.bochi.ledger.unit]?.[1] || '')})` : ''}.`, '<a class="btn ghost sm" href="#/sync" style="margin-top:8px">⟳ Đồng bộ</a>')}</section>
+    <section class="card"><h2>Điểm theo ngày</h2>${hs ? lineChart({ labels: hs.days.slice(-30).map(d => d[0]), series: [{ name: 'Tổng điểm', color: '#5b5bd6', values: hs.days.slice(-30).map(d => d[1][hs.pos][0]) }], h: 170, yLabel: 'điểm' }) : '<div class="small muted">Chưa có lịch sử.</div>'}</section>
+   </div>
+  </div>
+  <div class="tiny muted" style="margin-top:10px">Bộ chỉ số 766 · ${esc(p.label)} · dữ liệu chi tiết từ bochiso766 (đồng bộ ${new Date(S.bochi.at).toLocaleString('vi-VN')}) · nguồn DVCQG · "—" = chưa có số liệu · điểm theo thủ tục là ước tính.</div>`;
+  /* chi tiết nhóm khi chạm */
+  const showG = g => {
+    const grp = det.groups.find(x => x.g === g); const box = $('#qgDetail');
+    if (!grp || UI.qGroup !== g) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="qgd"><b>${esc(gm(g).s)}</b>${grp.metrics.filter(m => m.app).map(m => { const can = LEDGER[m.code] && m.den != null; return `<div class="qm"><div class="between"><span class="small">${esc(m.name)}</span><b class="small ${m.mx - m.s > 0.004 ? 'bad' : ''}">${fmt(m.s)}/${fmt(m.mx)}</b></div>
+      <div class="bar"><i style="width:${m.mx ? m.s / m.mx * 100 : 0}%;background:${gm(g).c}"></i></div>${m.den != null ? `<div class="tiny muted">${can ? `<button class="numlink" data-mx="${m.code}" data-mode="num">${fmtInt(m.num)}</button> / <button class="numlink" data-mx="${m.code}" data-mode="den">${fmtInt(m.den)}</button>` : `${fmtInt(m.num)} / ${fmtInt(m.den)}`} · ${fmt(m.ratio)}%</div>` : ''}</div>`; }).join('')}
+      <a class="btn soft sm" href="#/group/${id}/${g}" style="margin-top:8px">Mở chi tiết nhóm ›</a></div>`;
+  };
+  if (UI.qGroup) showG(UI.qGroup);
+  el.onclick = e => {
+    const q = e.target.closest('[data-qg]'); if (q) { UI.qGroup = UI.qGroup === q.dataset.qg ? null : q.dataset.qg; $$('[data-qg]').forEach(b => b.classList.toggle('on', b.dataset.qg === UI.qGroup)); showG(UI.qGroup); return; }
+    const pr = e.target.closest('[data-per]'); if (pr) { S.cfg.period = pr.dataset.per; $('#periodSel').value = S.cfg.period; saveCfg(); route(); return; }
+    const nb = e.target.closest('[data-mx]'); if (nb) { const m = det.groups.flatMap(g => g.metrics).find(y => y.code === nb.dataset.mx); openTthcModal(m, id, nb.dataset.mode); }
+  };
+  $('#qDate') && ($('#qDate').onchange = e => { const v = e.target.value; const ok = V0.days.filter(d => d[0] <= v).pop(); UI.qDate = ok ? ok[0] : null; if (ok && ok[0] !== v) toast(`Ngày ${v.split('-').reverse().join('/')} chưa có số liệu — hiển thị ngày ${ok[0].split('-').reverse().join('/')}`); V.quick.after(args); });
+  $('#qPrint').onclick = () => print();
+  $('#qShare').onclick = async () => {
+    const text = `Báo cáo nhanh 766 – ${name}\n${p.label}${V0.date ? ', ngày ' + V0.date.split('-').reverse().join('/') : ''}: ${fmt(V0.score)} điểm, hạng ${V0.rank}/${n} (${rl})\nHôm qua: ${dScore(cur, V0.prev)} · 7 ngày: ${dScore(cur, V0.wk)}\n`
+      + V0.groups.map(g => `- ${gm(g.g).t}: ${fmt(g.s)}/${fmt(g.mx)}`).join('\n')
+      + (sg.length ? '\nƯu tiên:\n' + sg.map((m, i) => `${i + 1}. ${m.name} (+${fmt(m.lost)}đ)`).join('\n') : '') + '\n— Trợ lý Chỉ số 766';
+    try { if (navigator.share) { await navigator.share({ title: 'Báo cáo nhanh 766 – ' + name, text }); return; } } catch (er) { if (er.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(text); toast('Đã sao chép nội dung báo cáo — dán vào Zalo, email…', 3500, 'ok'); } catch { openModal('Nội dung báo cáo', `<textarea class="code" style="height:260px" readonly>${esc(text)}</textarea>`); }
+  };
 };
 
 /* ----- So sánh ----- */
@@ -1335,9 +1564,10 @@ V.settings.after = () => {
 function applyTheme() { if (S.cfg.theme) document.documentElement.dataset.theme = S.cfg.theme; else delete document.documentElement.dataset.theme; }
 
 /* ================= ĐIỀU HƯỚNG ================= */
-const TITLES = { home: 'Trang chủ', tools: 'Công cụ', rank: 'Xếp hạng', unit: 'Tổng quan', group: 'Nhóm chỉ tiêu', tthc: 'Phân tích theo thủ tục', sim: 'Mô phỏng kịch bản', suggest: 'Gợi ý cải thiện', compare: 'So sánh đơn vị', heatmap: 'Bảng màu nhóm chỉ số', provreport: 'Báo cáo hạng các tỉnh', changes: 'Bảng biến động', report: 'Báo cáo đơn vị', goals: 'Mục tiêu, việc cần làm', inbox: 'Thông báo', sync: 'Đồng bộ bochiso766', settings: 'Tài khoản', intro: 'Giới thiệu' };
-const ROOTS = ['home', 'tools', 'rank', 'inbox', 'settings', 'unit', 'tthc', 'sim', 'suggest', 'compare', 'heatmap', 'provreport', 'changes', 'report', 'goals', 'sync'];
+const TITLES = { quick: 'Báo cáo nhanh', home: 'Trang chủ', tools: 'Công cụ', rank: 'Xếp hạng', unit: 'Tổng quan', group: 'Nhóm chỉ tiêu', tthc: 'Phân tích theo thủ tục', sim: 'Mô phỏng kịch bản', suggest: 'Gợi ý cải thiện', compare: 'So sánh đơn vị', heatmap: 'Bảng màu nhóm chỉ số', provreport: 'Báo cáo hạng các tỉnh', changes: 'Bảng biến động', report: 'Báo cáo đơn vị', goals: 'Mục tiêu, việc cần làm', inbox: 'Thông báo', sync: 'Đồng bộ bochiso766', settings: 'Tài khoản', intro: 'Giới thiệu' };
+const ROOTS = ['quick', 'home', 'tools', 'rank', 'inbox', 'settings', 'unit', 'tthc', 'sim', 'suggest', 'compare', 'heatmap', 'provreport', 'changes', 'report', 'goals', 'sync'];
 const SUBS = {
+  quick: 'Toàn cảnh điểm, hạng, nhóm chỉ tiêu và việc ưu tiên của đơn vị trên một trang',
   home: 'Điểm, thứ hạng và việc nên làm của đơn vị bạn', rank: 'Tỉnh/thành, xã/phường, sở/ngành theo tổng điểm hoặc từng nhóm chỉ số',
   tthc: 'Thủ tục nào làm mất điểm của đơn vị', sim: 'Điểm, hạng dự kiến khi thêm hồ sơ theo từng chỉ tiêu', suggest: 'Chỉ tiêu mất điểm và số hồ sơ cần thêm',
   compare: 'Đặt 2–10 đơn vị cạnh nhau theo từng nhóm chỉ số', heatmap: 'Cả tỉnh trên một bảng, kèm hạng trong từng nhóm', provreport: 'Thứ hạng 34 tỉnh/thành qua từng tháng',
@@ -1346,7 +1576,7 @@ const SUBS = {
 };
 const NAV = [
   ['Tổng quan', [['home', '⌂', 'Trang chủ'], ['unit/me', '◔', 'Tổng quan đơn vị', 'unit group'], ['changes', '☷', 'Biến động theo ngày']]],
-  ['Xếp hạng', [['rank', '🏆', 'Bảng xếp hạng'], ['heatmap', '▦', 'Bảng màu nhóm chỉ số'], ['provreport', '▤', 'Hạng các tỉnh theo tháng']]],
+  ['Xếp hạng', [['quick', '⚡', 'Báo cáo nhanh'], ['rank', '🏆', 'Bảng xếp hạng'], ['heatmap', '▦', 'Bảng màu nhóm chỉ số'], ['provreport', '▤', 'Hạng các tỉnh theo tháng']]],
   ['Phân tích', [['tthc', '☰', 'Phân tích theo thủ tục'], ['sim', '⚖︎', 'Mô phỏng kịch bản'], ['suggest', '💡︎', 'Gợi ý cải thiện'], ['compare', '⇄', 'So sánh đơn vị']]],
   ['Báo cáo', [['report', '⎙', 'Báo cáo đơn vị'], ['goals', '◎', 'Mục tiêu, việc cần làm'], ['inbox', '🔔︎', 'Thông báo']]],
   ['Hệ thống', [['sync', '⟳', 'Đồng bộ bochiso766'], ['settings', '⚙︎', 'Tài khoản, cài đặt']]],
@@ -1380,6 +1610,38 @@ const isPhone = () => matchMedia('(max-width: 767px)').matches;
 let redrawFns = []; let _rz;
 function onResize(fn) { redrawFns.push(fn); }
 window.addEventListener('resize', () => { clearTimeout(_rz); _rz = setTimeout(() => redrawFns.forEach(f => { try { f(); } catch { } }), 180); });
+/* ---------- ô chọn có gõ để tìm (không phân biệt dấu) ---------- */
+const norm = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'd').toLowerCase();
+function combo(el, { items, value, placeholder = 'Gõ để tìm…', onPick, ariaLabel = '' }) {
+  const cur = items.find(x => x.v === value);
+  el.innerHTML = `<input class="cbin" type="text" role="combobox" aria-expanded="false" aria-autocomplete="list" autocomplete="off" spellcheck="false" aria-label="${esc(ariaLabel)}" placeholder="${esc(placeholder)}" value="${esc(cur ? cur.t : '')}"><button type="button" class="cbx" tabindex="-1" aria-label="Mở danh sách">▾</button><ul class="cblist" role="listbox" hidden></ul>`;
+  const inp = el.querySelector('input'), ul = el.querySelector('ul');
+  let shown = [], hi = 0, open = false;
+  const render = q => {
+    const nq = norm(q).trim();
+    shown = items.filter(x => !nq || norm(x.t).includes(nq) || (x.k && norm(x.k).includes(nq))).slice(0, 120);
+    hi = Math.max(0, shown.findIndex(x => x.v === value)); if (nq) hi = 0;
+    let g = null;
+    ul.innerHTML = shown.length ? shown.map((x, i) => { const head = x.g && x.g !== g ? `<li class="cbg" role="presentation">${esc(x.g)}</li>` : ''; g = x.g; return head + `<li role="option" data-i="${i}" class="${i === hi ? 'hi' : ''} ${x.v === value ? 'sel' : ''}" aria-selected="${x.v === value}"><span>${esc(x.t)}</span>${x.s ? `<small>${x.s}</small>` : ''}</li>`; }).join('')
+      : '<li class="cbg">Không tìm thấy — thử gõ không dấu, ví dụ "thinh minh"</li>';
+  };
+  const show = () => { open = true; ul.hidden = false; inp.setAttribute('aria-expanded', 'true'); el.classList.add('open'); };
+  const hide = () => { open = false; ul.hidden = true; inp.setAttribute('aria-expanded', 'false'); el.classList.remove('open'); const c = items.find(x => x.v === value); inp.value = c ? c.t : ''; };
+  const pick = i => { const x = shown[i]; if (!x) return; value = x.v; hide(); inp.blur(); onPick(x); };
+  const move = d => { if (!shown.length) return; hi = (hi + d + shown.length) % shown.length; ul.querySelectorAll('[data-i]').forEach(li => li.classList.toggle('hi', +li.dataset.i === hi)); ul.querySelector(`[data-i="${hi}"]`)?.scrollIntoView({ block: 'nearest' }); };
+  inp.addEventListener('focus', () => { inp.select(); render(''); show(); ul.querySelector('.sel')?.scrollIntoView({ block: 'center' }); });
+  inp.addEventListener('input', () => { render(inp.value); show(); });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); open ? move(1) : (render(''), show()); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (open) pick(hi); }
+    else if (e.key === 'Escape') { e.stopPropagation(); hide(); inp.blur(); }
+  });
+  inp.addEventListener('blur', () => setTimeout(() => { if (open) hide(); }, 160));
+  ul.addEventListener('mousedown', e => e.preventDefault());
+  ul.addEventListener('click', e => { const li = e.target.closest('[data-i]'); if (li) pick(+li.dataset.i); });
+  el.querySelector('.cbx').addEventListener('click', () => { open ? hide() : inp.focus(); });
+}
 /* thanh lọc trên cùng: tỉnh, đơn vị, kỳ — đổi ở đây là đổi "đơn vị của tôi" */
 let filterKey = '';
 async function fillFilters(force) {
@@ -1387,12 +1649,21 @@ async function fillFilters(force) {
   if (!force && key === filterKey) return; filterKey = key;
   try {
     const P = await getProvinces(PERIODS[0]);
-    $('#fProv').innerHTML = (S.cfg.provinceId ? '' : '<option value="">— Chọn tỉnh/thành —</option>') + P.list.slice().sort((a, b) => a.name.localeCompare(b.name, 'vi')).map(x => `<option value="${x.id}" ${x.id === S.cfg.provinceId ? 'selected' : ''}>${esc(shortName(x.name))}</option>`).join('');
-    if (!S.cfg.provinceId) { $('#fUnit').innerHTML = '<option value="">— Chọn tỉnh trước —</option>'; return; }
+    combo($('#fProv'), {
+      ariaLabel: 'Tỉnh/thành phố', placeholder: 'Gõ tên tỉnh/thành…', value: S.cfg.provinceId,
+      items: P.list.slice().sort((a, b) => a.name.localeCompare(b.name, 'vi')).map(x => ({ v: x.id, t: shortName(x.name), s: `hạng ${x.rank} · ${fmt(x.score)}` })),
+      onPick: async x => { S.cfg.provinceId = x.v; S.cfg.provinceName = x.t; S.cfg.unitId = x.v; S.cfg.unitName = 'Cấp tỉnh: ' + x.t; await onUnitChanged(); toast('Đã chọn ' + x.t + ' — gõ tên đơn vị ở ô bên cạnh', 3500); },
+    });
+    if (!S.cfg.provinceId) { $('#fUnit').innerHTML = '<input class="cbin" disabled placeholder="Chọn tỉnh trước">'; return; }
     const U = await getUnits(S.cfg.provinceId, PERIODS[0]);
-    const opt = x => `<option value="${x.id}" ${x.id === S.cfg.unitId ? 'selected' : ''}>${esc(shortName(x.name))}</option>`;
     const by = (a, b) => a.name.localeCompare(b.name, 'vi');
-    $('#fUnit').innerHTML = (S.cfg.unitId ? '' : '<option value="">— Chọn đơn vị —</option>') + `<option value="${S.cfg.provinceId}" ${S.cfg.unitId === S.cfg.provinceId ? 'selected' : ''}>Cấp tỉnh (toàn tỉnh)</option><optgroup label="Xã, phường">${U.commune.slice().sort(by).map(opt).join('')}</optgroup><optgroup label="Sở, ngành">${U.agency.slice().sort(by).map(opt).join('')}</optgroup>`;
+    combo($('#fUnit'), {
+      ariaLabel: 'Cơ quan, đơn vị', placeholder: 'Gõ tên xã, phường, sở…', value: S.cfg.unitId,
+      items: [{ v: S.cfg.provinceId, t: 'Cấp tỉnh (toàn tỉnh)', k: S.cfg.provinceName },
+        ...U.commune.slice().sort(by).map(x => ({ v: x.id, t: shortName(x.name), g: 'Xã, phường', s: `hạng ${x.rank} · ${fmt(x.score)}` })),
+        ...U.agency.slice().sort(by).map(x => ({ v: x.id, t: shortName(x.name), g: 'Sở, ngành', s: `hạng ${x.rank} · ${fmt(x.score)}` }))],
+      onPick: async x => { S.cfg.unitId = x.v; S.cfg.unitName = x.v === S.cfg.provinceId ? 'Cấp tỉnh: ' + S.cfg.provinceName : x.t; await onUnitChanged(); },
+    });
   } catch { filterKey = ''; }
 }
 async function onUnitChanged() {
@@ -1438,24 +1709,15 @@ document.addEventListener('click', async e => {
 });
 $('#backBtn').onclick = () => history.length > 1 ? history.back() : (location.hash = '#/home');
 $('#periodSel').onchange = async e => { S.cfg.period = e.target.value; await saveCfg(); route(); };
-$('#fProv').onchange = async e => {
-  const id = e.target.value; if (!id) return;
-  S.cfg.provinceId = id; S.cfg.provinceName = e.target.selectedOptions[0].textContent;
-  S.cfg.unitId = id; S.cfg.unitName = 'Cấp tỉnh: ' + S.cfg.provinceName; // chọn đơn vị cụ thể ở ô bên cạnh
-  await onUnitChanged();
-};
-$('#fUnit').onchange = async e => {
-  const id = e.target.value; if (!id) return;
-  S.cfg.unitId = id; S.cfg.unitName = id === S.cfg.provinceId ? 'Cấp tỉnh: ' + S.cfg.provinceName : e.target.selectedOptions[0].textContent;
-  await onUnitChanged();
-};
 $('#menuBtn').onclick = () => openSide(true);
 $('#moreBtn').onclick = e => { e.preventDefault(); openSheet('moreSheet'); };
 $('#filterBtn').onclick = () => openSheet('filters');
 $('#ctx').onclick = () => openSheet('filters');
 $('#filterDone').onclick = () => openSheet(null);
 $('#scrim').onclick = () => { openSide(false); openSheet(null); };
-document.addEventListener('click', e => { if (e.target.closest('[data-close-sheet]')) openSheet(null); });
+document.addEventListener('click', e => { if (e.target.closest('[data-close-sheet]')) openSheet(null); if (e.target.closest('[data-close-modal]')) closeModal(); });
+$('#modalClose').onclick = closeModal;
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); }); // bấm ra ngoài khung
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { openSide(false); openSheet(null); } });
 $('#collapseBtn').onclick = async () => { S.cfg.navMini = !S.cfg.navMini; setCollapsed(S.cfg.navMini); await saveCfg(); };
 $('#themeBtn').onclick = async () => {
