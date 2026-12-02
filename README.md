@@ -22,7 +22,8 @@ Mở http://localhost:8766
 Repo này bật GitHub Pages từ nhánh `main`, thư mục gốc. Mỗi lần đẩy (push) lên `main`,
 trang web tự cập nhật sau khoảng 1 phút tại `https://<tài-khoản>.github.io/troly766/`.
 
-Cập nhật sau khi sửa:
+Cập nhật sau khi sửa (nhớ tăng số `?v=` của `styles.css` và `app.js` trong `index.html`
+để trình duyệt của người dùng tải bản mới thay vì bản trong bộ nhớ đệm):
 ```powershell
 git add -A
 git commit -m "Mô tả thay đổi"
