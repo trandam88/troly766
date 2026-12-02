@@ -323,7 +323,7 @@ async function bochiBookmarklet() {
         hist[L] = { ids: I, groups: G, days: (h.days || []).map(x => [x.reportDate, I.map(i => { const p = x.peerScores && x.peerScores[i]; if (p) return [p.totalScore, p.rank].concat(G.map(g => p.groups ? p.groups[g] : null)); if (i === uid) return [x.totalScore, x.rank].concat(G.map(g => x.groups && x.groups[g] ? x.groups[g].score : null)); return null; })]) };
       } catch (e) { if (e.message === 'AUTH') throw e; }
     }
-    /* đơn vị đứng thứ 1 ở từng nhóm và từng chỉ tiêu (kỳ năm), trong cùng cấp với các đơn vị được chọn */
+    /* đơn vị đứng đầu ở từng nhóm và từng chỉ tiêu (kỳ năm), trong cùng cấp với các đơn vị được chọn */
     const ok = id => lv[id] && lv[id] !== 'PROVINCE_TOTAL';
     const chosen = [...new Set([unit, ...extra].filter(ok))];
     const ys = d.snapshots['year-' + year + ':all']; const leaders = [];
@@ -865,7 +865,7 @@ function openModal(title, html) {
   $('#modalBody').scrollTop = 0;
 }
 function closeModal() { const d = $('#modal'); if (d.open) d.close ? d.close() : d.removeAttribute('open'); }
-/* ---------- Đơn vị đứng thứ 1 (theo kỳ đang xem, trong cùng cấp) ---------- */
+/* ---------- Đơn vị đứng đầu (theo kỳ đang xem, trong cùng cấp) ---------- */
 const _leadCache = new Map();
 function leadersFor(pid, level) {
   const snap = snapFor(pid); if (!snap || !level) return null;
@@ -885,18 +885,18 @@ function leadersFor(pid, level) {
   }
   _leadCache.set(ck, out); return out;
 }
-/* So sánh từng thủ tục: đơn vị A với đơn vị số 1 (B) cho một chỉ tiêu */
+/* So sánh từng thủ tục: đơn vị A với đơn vị đứng đầu (B) cho một chỉ tiêu */
 function openCompareModal(x, aId, bId) {
   const A = S.bochi.unitIndex[aId]?.[1] || '', B = S.bochi.unitIndex[bId]?.[1] || '';
   const ra = hasDetail(aId) ? detailRows(aId, x.code) : null, rb = hasDetail(bId) ? detailRows(bId, x.code) : null;
   const L = leadersFor(curPeriod().id, levelOf(aId))?.metrics[x.code];
   const head = `<div class="kpis mk">
       <div class="kpi"><div class="kl">${esc(shortName(A))}</div><div class="kv">${fmtInt(x.num)} <small>/ ${fmtInt(x.den)}</small></div><div class="ks">${fmt(x.ratio)}% · ${fmt(x.s)}/${fmt(x.mx)} điểm</div></div>
-      <div class="kpi pri"><div class="kl">Số 1: ${esc(shortName(B))}</div><div class="kv">${L ? fmtInt(L.num) : '–'} <small>/ ${L ? fmtInt(L.den) : '–'}</small></div><div class="ks">${L ? fmt(L.ratio) + '% · ' + fmt(L.s) + '/' + fmt(L.mx) + ' điểm' : ''}${L && L.tied > 1 ? ` · ${L.tied} đơn vị cùng điểm cao nhất` : ''}</div></div>
+      <div class="kpi pri"><div class="kl">Đứng đầu: ${esc(shortName(B))}</div><div class="kv">${L ? fmtInt(L.num) : '–'} <small>/ ${L ? fmtInt(L.den) : '–'}</small></div><div class="ks">${L ? fmt(L.ratio) + '% · ' + fmt(L.s) + '/' + fmt(L.mx) + ' điểm' : ''}${L && L.tied > 1 ? ` · ${L.tied} đơn vị cùng điểm cao nhất` : ''}</div></div>
       <div class="kpi"><div class="kl">Chênh lệch</div><div class="kv">${L ? arrow((x.s ?? 0) - L.s) : '–'}</div><div class="ks">${L ? 'tỷ lệ ' + arrow((x.ratio ?? 0) - (L.ratio ?? 0), 2, ' điểm %') : ''}</div></div></div>`;
   if (!ra || !rb) {
-    openModal('So với đơn vị số 1 — ' + x.name, head + emptyBox('Chưa có chi tiết theo thủ tục để so sánh',
-      `Cần chi tiết của ${!ra ? `<b>${esc(shortName(A))}</b>` : ''}${!ra && !rb ? ' và ' : ''}${!rb ? `<b>${esc(shortName(B))}</b>` : ''}. Bản đồng bộ mới tự lấy chi tiết cho các đơn vị đứng thứ 1 và danh sách bạn chọn.`,
+    openModal('So với đơn vị đứng đầu — ' + x.name, head + emptyBox('Chưa có chi tiết theo thủ tục để so sánh',
+      `Cần chi tiết của ${!ra ? `<b>${esc(shortName(A))}</b>` : ''}${!ra && !rb ? ' và ' : ''}${!rb ? `<b>${esc(shortName(B))}</b>` : ''}. Bản đồng bộ mới tự lấy chi tiết cho các đơn vị đứng đầu và danh sách bạn chọn.`,
       `<div class="row wrap" style="margin-top:10px">${[!ra && aId, !rb && bId].filter(Boolean).map(i => `<button class="btn" data-adddetail="${i}">+ Thêm ${esc(shortName(S.bochi.unitIndex[i]?.[1] || ''))}</button>`).join('')}<a class="btn ghost" href="#/sync" data-close-modal>⟳ Đồng bộ</a></div>`));
     return;
   }
@@ -906,8 +906,8 @@ function openCompareModal(x, aId, bId) {
   const rows = codes.map(c => { const a = ma[c], b = mb[c]; return { code: c, name: (a || b).name, field: (a || b).field, a, b, ra: a ? a.num / a.den : null, rb: b ? b.num / b.den : null }; })
     .map(r => ({ ...r, gap: r.ra != null && r.rb != null ? r.ra - r.rb : null }));
   const st = { f: 'both', q: '', sort: 'amiss', dir: -1 };
-  openModal('So với đơn vị số 1 — ' + x.name, head + `<div class="tiny muted" style="margin:-4px 0 8px">Tỷ lệ đạt theo từng thủ tục của hai đơn vị (${esc(curPeriod().label)}). Đỏ: đơn vị của bạn thấp hơn số 1 từ 5 điểm % trở lên.</div>
-    <div class="row wrap" style="margin-bottom:10px"><div class="seg mini" id="cTabs"><button data-cf="both">Cả hai cùng có</button><button data-cf="a">Chỉ ${esc(shortName(A))}</button><button data-cf="b">Chỉ đơn vị số 1</button><button data-cf="all">Tất cả</button></div>
+  openModal('So với đơn vị đứng đầu — ' + x.name, head + `<div class="tiny muted" style="margin:-4px 0 8px">Tỷ lệ đạt theo từng thủ tục của hai đơn vị (${esc(curPeriod().label)}). Đỏ: đơn vị của bạn thấp hơn đơn vị đứng đầu từ 5 điểm % trở lên.</div>
+    <div class="row wrap" style="margin-bottom:10px"><div class="seg mini" id="cTabs"><button data-cf="both">Cả hai cùng có</button><button data-cf="a">Chỉ ${esc(shortName(A))}</button><button data-cf="b">Chỉ đơn vị đứng đầu</button><button data-cf="all">Tất cả</button></div>
     <input id="cQ" type="search" class="grow" placeholder="🔍 Mã hoặc tên thủ tục"><button class="btn ghost" id="cX">⤓ Excel</button></div><div id="cT"></div>`);
   const pct = v => v == null ? '–' : fmt(v * 100, 1) + '%';
   const val = (r, k) => k === 'amiss' ? (r.a ? r.a.miss : -1) : k === 'gap' ? (r.gap ?? -9) : k === 'ra' ? (r.ra ?? -1) : k === 'rb' ? (r.rb ?? -1) : k === 'name' ? r.name : r.code;
@@ -917,7 +917,7 @@ function openCompareModal(x, aId, bId) {
     const Lr = rows.filter(r => (st.f === 'all' || (st.f === 'both' ? r.a && r.b : st.f === 'a' ? r.a && !r.b : !r.a && r.b)) && (!q || norm(r.code + ' ' + r.name).includes(q)))
       .sort((p, q2) => { const va = val(p, st.sort), vb = val(q2, st.sort); return (typeof va === 'string' ? va.localeCompare(vb, 'vi') : va - vb) * st.dir; });
     const th = (k, t, c = '') => `<th class="clk ${c}" data-cs="${k}">${t}${st.sort === k ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`;
-    $('#cT').innerHTML = Lr.length ? `<div class="scroll" style="max-height:60vh"><table class="mt"><thead><tr>${th('code', 'Mã', 'l')}${th('name', 'Thủ tục', 'l')}<th>Của tôi<br><span class="muted">đạt/tổng</span></th>${th('ra', 'Tỷ lệ')}${th('amiss', 'Chưa đạt')}<th>Số 1<br><span class="muted">đạt/tổng</span></th>${th('rb', 'Tỷ lệ')}${th('gap', 'Chênh')}</tr></thead><tbody>
+    $('#cT').innerHTML = Lr.length ? `<div class="scroll" style="max-height:60vh"><table class="mt"><thead><tr>${th('code', 'Mã', 'l')}${th('name', 'Thủ tục', 'l')}<th>Của tôi<br><span class="muted">đạt/tổng</span></th>${th('ra', 'Tỷ lệ')}${th('amiss', 'Chưa đạt')}<th>Đứng đầu<br><span class="muted">đạt/tổng</span></th>${th('rb', 'Tỷ lệ')}${th('gap', 'Chênh')}</tr></thead><tbody>
       ${Lr.map(r => `<tr><td class="l">${esc(r.code)}</td><td class="l wrapcell">${esc(r.name)}<div class="tiny muted">${esc(r.field)}</div></td>
         <td>${r.a ? fmtInt(r.a.num) + '/' + fmtInt(r.a.den) : '–'}</td><td>${pct(r.ra)}</td><td class="${r.a?.miss ? 'bad' : ''}">${r.a ? fmtInt(r.a.miss) : '–'}</td>
         <td>${r.b ? fmtInt(r.b.num) + '/' + fmtInt(r.b.den) : '–'}</td><td>${pct(r.rb)}</td><td class="${r.gap != null && r.gap <= -0.05 ? 'bad' : r.gap != null && r.gap >= 0.05 ? 'good' : 'muted'}">${r.gap == null ? '–' : (r.gap >= 0 ? '+' : '−') + fmt(Math.abs(r.gap) * 100, 1)}</td></tr>`).join('')}</tbody></table></div><div class="tiny muted" style="margin-top:6px">${Lr.length} thủ tục</div>`
@@ -927,9 +927,9 @@ function openCompareModal(x, aId, bId) {
   const mbody = $('#modalBody');
   mbody.onclick = e => { const t = e.target.closest('[data-cf]'); if (t) { st.f = t.dataset.cf; draw(); return; } const s = e.target.closest('[data-cs]'); if (s) { const k = s.dataset.cs; if (st.sort === k) st.dir = -st.dir; else { st.sort = k; st.dir = ['code', 'name'].includes(k) ? 1 : -1; } draw(); } };
   $('#cQ').oninput = e => { st.q = e.target.value; draw(); };
-  $('#cX').onclick = () => download(`so-sanh-so1-${x.code}.csv`, csv([['Mã', 'Thủ tục', 'Lĩnh vực', 'Của tôi - đạt', 'Của tôi - tổng', 'Của tôi - tỷ lệ %', 'Số 1 - đạt', 'Số 1 - tổng', 'Số 1 - tỷ lệ %', 'Chênh (điểm %)'], ...rows.map(r => [r.code, r.name, r.field, r.a?.num, r.a?.den, r.ra != null ? Math.round(r.ra * 1000) / 10 : '', r.b?.num, r.b?.den, r.rb != null ? Math.round(r.rb * 1000) / 10 : '', r.gap != null ? Math.round(r.gap * 1000) / 10 : ''])]));
+  $('#cX').onclick = () => download(`so-sanh-dung-dau-${x.code}.csv`, csv([['Mã', 'Thủ tục', 'Lĩnh vực', 'Của tôi - đạt', 'Của tôi - tổng', 'Của tôi - tỷ lệ %', 'Đứng đầu - đạt', 'Đứng đầu - tổng', 'Đứng đầu - tỷ lệ %', 'Chênh (điểm %)'], ...rows.map(r => [r.code, r.name, r.field, r.a?.num, r.a?.den, r.ra != null ? Math.round(r.ra * 1000) / 10 : '', r.b?.num, r.b?.den, r.rb != null ? Math.round(r.rb * 1000) / 10 : '', r.gap != null ? Math.round(r.gap * 1000) / 10 : ''])]));
 }
-/* ----- So với đơn vị số 1 ----- */
+/* ----- So với đơn vị đứng đầu ----- */
 V.leaders = async () => `<div id="ld">${loading()}</div>`;
 V.leaders.after = async (args) => {
   const id = args[0] || S.cfg.unitId, p = curPeriod(), el = $('#ld');
@@ -942,24 +942,24 @@ V.leaders.after = async (args) => {
   const leadN = ms.filter(m => m.L.id === id || Math.abs((m.s ?? 0) - m.L.s) < 1e-9).length;
   const gapSum = ms.reduce((a, m) => a + Math.max(0, m.L.s - (m.s ?? 0)), 0);
   const picks = [...new Set([S.cfg.unitId, ...(S.cfg.detailUnits || [])].filter(Boolean))].filter(u => levelOf(u) === level);
-  setTitle('So với đơn vị số 1'); setSub(`${esc(name)} · ${esc(p.label)} · so với đơn vị đứng thứ 1 ở từng nhóm, từng chỉ tiêu (${level === 'COMMUNE' ? 'xã, phường' : 'sở, ngành'})`);
+  setTitle('So với đơn vị đứng đầu'); setSub(`${esc(name)} · ${esc(p.label)} · so với đơn vị đứng đầu ở từng nhóm, từng chỉ tiêu (${level === 'COMMUNE' ? 'xã, phường' : 'sở, ngành'})`);
   el.innerHTML = (picks.length > 1 ? `<div class="seg mini" style="margin-bottom:12px;overflow-x:auto">${picks.map(u => `<button class="${u === id ? 'on' : ''}" data-go="#/leaders/${u}">${esc(shortName(S.bochi.unitIndex[u]?.[1] || ''))}</button>`).join('')}</div>` : '')
     + kpis([
       { l: 'Tổng điểm', v: `${fmt(det.total)} <small>/ ${fmt(det.max)}</small>`, s: `Hạng ${me?.rank}/${peers.length}`, tone: 'pri' },
-      top ? { l: 'Đứng thứ 1 tổng', v: fmt(top.score), s: top.id === id ? 'Chính là đơn vị này 🎉' : `${esc(shortName(top.name))} · hơn ${fmt(top.score - det.total)}đ` } : null,
-      { l: 'Chỉ tiêu ngang số 1', v: `${leadN} <small>/ ${ms.length}</small>`, s: 'đạt điểm bằng đơn vị dẫn đầu' },
-      { l: 'Tổng điểm thua số 1', v: `<span class="bad">${fmt(gapSum)}</span> <small>điểm</small>`, s: 'cộng dồn các chỉ tiêu còn thua' },
+      top ? { l: 'Đứng đầu tổng điểm', v: fmt(top.score), s: top.id === id ? 'Chính là đơn vị này 🎉' : `${esc(shortName(top.name))} · hơn ${fmt(top.score - det.total)}đ` } : null,
+      { l: 'Chỉ tiêu ngang đơn vị đứng đầu', v: `${leadN} <small>/ ${ms.length}</small>`, s: 'đạt điểm bằng đơn vị dẫn đầu' },
+      { l: 'Tổng điểm kém đơn vị đứng đầu', v: `<span class="bad">${fmt(gapSum)}</span> <small>điểm</small>`, s: 'cộng dồn các chỉ tiêu còn thua' },
     ])
     + det.groups.map(g => { const GL = LD.groups[g.g]; const gm1 = ms.filter(m => m.g === g.g); return `<div class="card"><div class="between" style="flex-wrap:wrap"><h2 style="margin:0"><span class="lg" style="background:${gm(g.g).c};width:10px;height:10px;border-radius:3px"></span>${esc(gm(g.g).s)}</h2>
-      <div class="small">Bạn <b>${fmt(g.s)}</b>/${fmt(g.mx)} · Số 1: ${GL ? `<b>${esc(shortName(S.bochi.unitIndex[GL.id]?.[1] || ''))}</b> ${fmt(GL.score)}${GL.tied > 1 ? ` <span class="muted">(${GL.tied} đơn vị cùng điểm)</span>` : ''}` : '–'} ${GL ? arrow(g.s - GL.score) : ''}</div></div>
-      <div class="scroll" style="margin-top:8px"><table><thead><tr><th class="l">Chỉ tiêu</th><th>Của bạn</th><th>Điểm</th><th class="l">Đơn vị số 1</th><th>Số 1</th><th>Điểm</th><th>Chênh</th><th></th></tr></thead><tbody>
+      <div class="small">Bạn <b>${fmt(g.s)}</b>/${fmt(g.mx)} · Đứng đầu: ${GL ? `<b>${esc(shortName(S.bochi.unitIndex[GL.id]?.[1] || ''))}</b> ${fmt(GL.score)}${GL.tied > 1 ? ` <span class="muted">(${GL.tied} đơn vị cùng điểm)</span>` : ''}` : '–'} ${GL ? arrow(g.s - GL.score) : ''}</div></div>
+      <div class="scroll" style="margin-top:8px"><table><thead><tr><th class="l">Chỉ tiêu</th><th>Của bạn</th><th>Điểm</th><th class="l">Đơn vị đứng đầu</th><th>Đứng đầu</th><th>Điểm</th><th>Chênh</th><th></th></tr></thead><tbody>
       ${gm1.map(m => { const L = m.L, self = L.id === id || Math.abs((m.s ?? 0) - L.s) < 1e-9; return `<tr><td class="l wrapcell">${esc(m.name)}</td>
         <td>${m.den != null ? fmtInt(m.num) + '/' + fmtInt(m.den) : '–'}<div class="tiny muted">${m.ratio != null ? fmt(m.ratio) + '%' : ''}</div></td><td><b>${fmt(m.s)}</b></td>
         <td class="l">${self && L.id === id ? '<span class="tag" style="background:#e3f5e9;color:#18794e">★ Bạn dẫn đầu</span>' : esc(shortName(S.bochi.unitIndex[L.id]?.[1] || ''))}${L.tied > 1 ? `<div class="tiny muted">${L.tied} đơn vị cùng điểm cao nhất</div>` : ''}</td>
         <td>${L.den != null ? fmtInt(L.num) + '/' + fmtInt(L.den) : '–'}<div class="tiny muted">${L.ratio != null ? fmt(L.ratio) + '%' : ''}</div></td><td><b>${fmt(L.s)}</b></td>
         <td>${self ? '<span class="good">✓</span>' : arrow((m.s ?? 0) - L.s)}</td>
         <td>${L.id !== id && LEDGER[m.code] ? `<button class="btn ghost sm" data-cmp="${m.code}">So sánh thủ tục</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div></div>`; }).join('')
-    + `<div class="tiny muted">"Đơn vị số 1": điểm chỉ tiêu cao nhất trong cùng cấp; nếu nhiều đơn vị cùng điểm, chọn đơn vị có tỷ lệ cao hơn, rồi tổng điểm cao hơn.</div>`;
+    + `<div class="tiny muted">"Đơn vị đứng đầu": điểm chỉ tiêu cao nhất trong cùng cấp; nếu nhiều đơn vị cùng điểm, chọn đơn vị có tỷ lệ cao hơn, rồi tổng điểm cao hơn.</div>`;
   el.onclick = e => { const c = e.target.closest('[data-cmp]'); if (c) { const m = ms.find(x => x.code === c.dataset.cmp); openCompareModal(m, id, m.L.id); } };
 };
 /* Bảng thủ tục liên quan tới một chỉ tiêu: bấm vào con số trong bảng chỉ tiêu thành phần */
@@ -968,7 +968,7 @@ function openTthcModal(x, unitId, mode = 'all') {
   if (!led) {
     const have = Object.keys(S.bochi?.details || {}).map(i => shortName(S.bochi.unitIndex[i]?.[1] || '')).filter(Boolean);
     openModal(x.name, emptyBox('Chưa có số liệu theo thủ tục cho đơn vị này',
-      `Chi tiết theo thủ tục chỉ lấy cho các đơn vị trong danh sách "Đơn vị lấy chi tiết" và các đơn vị đứng thứ 1. ${have.length ? `Hiện đã có: <b>${esc(have.slice(0, 12).join(', '))}${have.length > 12 ? '…' : ''}</b>.` : ''}`,
+      `Chi tiết theo thủ tục chỉ lấy cho các đơn vị trong danh sách "Đơn vị lấy chi tiết" và các đơn vị đứng đầu. ${have.length ? `Hiện đã có: <b>${esc(have.slice(0, 12).join(', '))}${have.length > 12 ? '…' : ''}</b>.` : ''}`,
       `<div class="row wrap" style="margin-top:10px"><button class="btn" data-adddetail="${unitId}" data-close-modal>+ Thêm đơn vị này vào danh sách lấy chi tiết</button><a class="btn ghost" href="#/sync" data-close-modal>⟳ Đồng bộ</a></div>`));
     return;
   }
@@ -1108,7 +1108,7 @@ V.group.after = async (args) => {
     const L = x.app && LD?.metrics[x.code]; if (!L) return '<td class="l muted">–</td>';
     if (L.id === id) return `<td class="l"><span class="tag" style="background:#e3f5e9;color:#18794e">★ Đang dẫn đầu</span>${L.tied > 1 ? `<div class="tiny muted">cùng ${L.tied - 1} đơn vị khác</div>` : ''}</td>`;
     const gap = (x.s ?? 0) - L.s;
-    return `<td class="l"><button class="leadlink" data-lead="${x.code}" title="So sánh từng thủ tục với đơn vị số 1">${esc(shortName(S.bochi.unitIndex[L.id]?.[1] || ''))}</button><div class="tiny muted">${L.den != null ? fmtInt(L.num) + '/' + fmtInt(L.den) + ' · ' : ''}${L.ratio != null ? fmt(L.ratio) + '% · ' : ''}${fmt(L.s)}đ ${gap < -0.004 ? `<span class="bad">(bạn ${sign(gap)})</span>` : ''}</div>${hasDetail(L.id) ? '' : '<div class="tiny warn">chưa có chi tiết</div>'}</td>`;
+    return `<td class="l"><button class="leadlink" data-lead="${x.code}" title="So sánh từng thủ tục với đơn vị đứng đầu">${esc(shortName(S.bochi.unitIndex[L.id]?.[1] || ''))}</button><div class="tiny muted">${L.den != null ? fmtInt(L.num) + '/' + fmtInt(L.den) + ' · ' : ''}${L.ratio != null ? fmt(L.ratio) + '% · ' : ''}${fmt(L.s)}đ ${gap < -0.004 ? `<span class="bad">(bạn ${sign(gap)})</span>` : ''}</div>${hasDetail(L.id) ? '' : '<div class="tiny warn">chưa có chi tiết</div>'}</td>`;
   };
   const hs = histOf(id);
   el.innerHTML = `<div class="strip">${[['total', 'Tổng', det.total, det.max, '#3d5a8c'], ...det.groups.map(x => [x.g, gm(x.g).s.split(',')[0], x.s, x.mx, gm(x.g).c])].map(([k, l, v, mx, c]) => `<a class="pill ${k === grp.g ? 'on' : ''}" href="${k === 'total' ? `#/unit/${id}` : `#/group/${id}/${k}`}" style="--c:${c}"><span class="tiny">${esc(l)}</span><b>${fmt(v)}</b><span class="tiny muted">/${fmt(mx)}</span></a>`).join('')}</div>
@@ -1131,7 +1131,7 @@ V.group.after = async (args) => {
     }
     box.innerHTML = `<div class="card"><div class="between"><h2>Kết quả các chỉ tiêu thành phần</h2><div class="row"><a class="btn soft sm" href="#/sim/${id}">Giả lập</a><button class="btn ghost sm" id="mX">⤓ Excel</button></div></div>
       <div class="tiny muted" style="margin-bottom:6px">${led ? 'Bấm vào <span class="numlink">con số</span> (số lượng đạt, tổng số, chưa đạt) để mở bảng thủ tục liên quan.' : S.bochi.ledger ? 'Bảng thủ tục chỉ có cho đơn vị của bạn (đơn vị đã chọn khi đồng bộ).' : 'Đồng bộ lại bochiso766 để bấm vào con số và xem bảng thủ tục.'}</div>
-      <div class="scroll"><table><tr><th class="l">Chỉ tiêu</th><th>Số lượng đạt</th><th>Tổng số</th><th>Tỷ lệ</th><th>Điểm</th><th>Tối đa</th><th>Chưa đạt</th><th class="l">Đơn vị số 1 <span class="muted">(bấm để so sánh)</span></th></tr>
+      <div class="scroll"><table><tr><th class="l">Chỉ tiêu</th><th>Số lượng đạt</th><th>Tổng số</th><th>Tỷ lệ</th><th>Điểm</th><th>Tối đa</th><th>Chưa đạt</th><th class="l">Đơn vị đứng đầu <span class="muted">(bấm để so sánh)</span></th></tr>
       ${grp.metrics.map(x => { const can = LEDGER[x.code] && x.app && x.den != null; const miss = x.app && x.s != null ? x.mx - x.s : null;
         const nl = (v, mode, txt) => v == null ? '–' : can ? `<button class="numlink" data-mx="${x.code}" data-mode="${mode}" title="Xem thủ tục liên quan">${txt}</button>` : txt;
         return `<tr><td class="l wrapcell">${esc(x.name)}${x.target < 1 ? `<div class="tiny muted">Ngưỡng đủ điểm ${Math.round(x.target * 100)}%</div>` : ''}${!x.app ? '<div class="tiny muted">Không áp dụng cho cấp này</div>' : ''}</td>
@@ -1808,9 +1808,9 @@ V.sync = () => {
   const det = b?.details ? Object.keys(b.details) : [];
   const nm = id => shortName(b?.unitIndex?.[id]?.[1] || '');
   return `<div class="card ${b ? '' : 'tint'}"><h2>Trạng thái</h2>${b ? `<div class="small">Đã có dữ liệu <b>${esc(b.province?.name || '')}</b> · ${Object.keys(b.snaps).length} kỳ · ${b.units.length} đơn vị · chi tiết theo thủ tục: <b>${det.length || (b.ledger ? 1 : 0)} đơn vị</b><br><span class="muted">Đồng bộ lúc ${new Date(b.at).toLocaleString('vi-VN')}</span></div>
-    ${det.length ? `<details style="margin-top:8px"><summary class="small"><b>Xem các đơn vị đã có chi tiết</b></summary><div class="row wrap" style="margin-top:6px">${det.map(id => `<span class="tag" title="${Object.keys(b.details[id].per).length} kỳ">${esc(shortName(b.unitIndex[id]?.[1] || id))}${(b.leaders || []).some(l => l.unit === id) ? ' 🥇' : ''}</span>`).join('')}</div><div class="tiny muted" style="margin-top:4px">🥇 = đứng thứ 1 ở ít nhất một nhóm hoặc chỉ tiêu</div></details>` : ''}` : '<div class="small">Chưa có dữ liệu chi tiết chỉ tiêu.</div>'}</div>
+    ${det.length ? `<details style="margin-top:8px"><summary class="small"><b>Xem các đơn vị đã có chi tiết</b></summary><div class="row wrap" style="margin-top:6px">${det.map(id => `<span class="tag" title="${Object.keys(b.details[id].per).length} kỳ">${esc(shortName(b.unitIndex[id]?.[1] || id))}${(b.leaders || []).some(l => l.unit === id) ? ' 🥇' : ''}</span>`).join('')}</div><div class="tiny muted" style="margin-top:4px">🥇 = đứng đầu ở ít nhất một nhóm hoặc chỉ tiêu</div></details>` : ''}` : '<div class="small">Chưa có dữ liệu chi tiết chỉ tiêu.</div>'}</div>
   <div class="card"><h2>Đơn vị lấy chi tiết</h2>
-    <div class="small muted" style="margin-bottom:8px">Mỗi lần đồng bộ, dấu trang lấy <b>đủ chi tiết mọi kỳ</b> (theo thủ tục, dịch vụ công trực tuyến, phí/lệ phí, dữ liệu dân cư) cho: đơn vị của bạn, các đơn vị dưới đây, và <b>tự động thêm các đơn vị đứng thứ 1</b> ở 6 nhóm và từng chỉ tiêu. Lấy chậm, tối đa 3 lượt cùng lúc, nên mất vài phút.</div>
+    <div class="small muted" style="margin-bottom:8px">Mỗi lần đồng bộ, dấu trang lấy <b>đủ chi tiết mọi kỳ</b> (theo thủ tục, dịch vụ công trực tuyến, phí/lệ phí, dữ liệu dân cư) cho: đơn vị của bạn, các đơn vị dưới đây, và <b>tự động thêm các đơn vị đứng đầu</b> ở 6 nhóm và từng chỉ tiêu. Lấy chậm, tối đa 3 lượt cùng lúc, nên mất vài phút.</div>
     <div class="row wrap" id="dlist">${[S.cfg.unitId, ...(S.cfg.detailUnits || [])].filter(Boolean).map((id, i) => `<span class="tag" style="font-size:13px;padding:5px 10px">${esc(i === 0 ? '★ ' + (S.cfg.unitName || '') : nm(id) || id)}${i ? ` <button class="star" style="min-width:24px;min-height:24px;font-size:13px" data-rmdetail="${id}" aria-label="Bỏ">✕</button>` : ''}</span>`).join('')}</div>
     <div style="max-width:420px;margin-top:10px"><div class="combo" id="addDetail"></div></div></div>
   <div class="card"><h2>Cách lấy dữ liệu (máy tính)</h2>
@@ -1855,7 +1855,7 @@ V.settings.after = () => {
 function applyTheme() { if (S.cfg.theme) document.documentElement.dataset.theme = S.cfg.theme; else delete document.documentElement.dataset.theme; }
 
 /* ================= ĐIỀU HƯỚNG ================= */
-const TITLES = { leaders: 'So với đơn vị số 1', quick: 'Báo cáo nhanh', home: 'Trang chủ', tools: 'Công cụ', rank: 'Xếp hạng', unit: 'Tổng quan', group: 'Nhóm chỉ tiêu', tthc: 'Phân tích theo thủ tục', sim: 'Mô phỏng kịch bản', suggest: 'Gợi ý cải thiện', compare: 'So sánh đơn vị', heatmap: 'Bảng màu & so sánh đơn vị', provreport: 'Báo cáo hạng các tỉnh', changes: 'Bảng biến động', report: 'Báo cáo đơn vị', goals: 'Mục tiêu, việc cần làm', inbox: 'Thông báo', sync: 'Đồng bộ bochiso766', settings: 'Tài khoản', intro: 'Giới thiệu' };
+const TITLES = { leaders: 'So với đơn vị đứng đầu', quick: 'Báo cáo nhanh', home: 'Trang chủ', tools: 'Công cụ', rank: 'Xếp hạng', unit: 'Tổng quan', group: 'Nhóm chỉ tiêu', tthc: 'Phân tích theo thủ tục', sim: 'Mô phỏng kịch bản', suggest: 'Gợi ý cải thiện', compare: 'So sánh đơn vị', heatmap: 'Bảng màu & so sánh đơn vị', provreport: 'Báo cáo hạng các tỉnh', changes: 'Bảng biến động', report: 'Báo cáo đơn vị', goals: 'Mục tiêu, việc cần làm', inbox: 'Thông báo', sync: 'Đồng bộ bochiso766', settings: 'Tài khoản', intro: 'Giới thiệu' };
 const ROOTS = ['leaders', 'quick', 'home', 'tools', 'rank', 'inbox', 'settings', 'unit', 'tthc', 'sim', 'suggest', 'compare', 'heatmap', 'provreport', 'changes', 'report', 'goals', 'sync'];
 const SUBS = {
   quick: 'Toàn cảnh điểm, hạng, nhóm chỉ tiêu và việc ưu tiên của đơn vị trên một trang',
@@ -1868,7 +1868,7 @@ const SUBS = {
 const NAV = [
   ['Tổng quan', [['home', '⌂', 'Trang chủ'], ['unit/me', '◔', 'Tổng quan đơn vị', 'unit group'], ['changes', '☷', 'Biến động theo ngày']]],
   ['Xếp hạng', [['quick', '⚡', 'Báo cáo nhanh'], ['rank', '🏆', 'Bảng xếp hạng'], ['heatmap', '▦', 'Bảng màu & so sánh', 'compare'], ['provreport', '▤', 'Hạng các tỉnh theo tháng']]],
-  ['Phân tích', [['leaders', '🥇', 'So với đơn vị số 1'], ['tthc', '☰', 'Phân tích theo thủ tục'], ['sim', '⚖︎', 'Mô phỏng kịch bản'], ['suggest', '💡︎', 'Gợi ý cải thiện']]],
+  ['Phân tích', [['leaders', '🥇', 'So với đơn vị đứng đầu'], ['tthc', '☰', 'Phân tích theo thủ tục'], ['sim', '⚖︎', 'Mô phỏng kịch bản'], ['suggest', '💡︎', 'Gợi ý cải thiện']]],
   ['Báo cáo', [['report', '⎙', 'Báo cáo đơn vị'], ['goals', '◎', 'Mục tiêu, việc cần làm'], ['inbox', '🔔︎', 'Thông báo']]],
   ['Hệ thống', [['sync', '⟳', 'Đồng bộ bochiso766'], ['settings', '⚙︎', 'Tài khoản, cài đặt']]],
 ];
