@@ -9,52 +9,69 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap">
-<link rel="stylesheet" href="styles.css?v=3">
+<link rel="stylesheet" href="fonts/fonts.css?v=4">
+<link rel="stylesheet" href="styles.css?v=4">
 </head>
 <body>
+<a class="skip" href="#view">Bỏ qua điều hướng</a>
 <div id="app">
-  <aside class="side" id="side" aria-label="Điều hướng">
-    <a class="brandrow" href="#/home">
-      <img src="icon.svg" alt="" width="40" height="40">
-      <span><b>Trợ lý Chỉ số 766</b><small>Phục vụ cơ quan hành chính</small></span>
-    </a>
+  <aside class="side" id="side" aria-label="Điều hướng chính">
+    <div class="brandrow">
+      <a class="brand" href="#/home" title="Trợ lý Chỉ số 766">
+        <img src="icon.svg" alt="" width="38" height="38">
+        <span class="lb"><b>Trợ lý Chỉ số 766</b><small>Phục vụ cơ quan hành chính</small></span>
+      </a>
+      <button class="iconbtn collapse" id="collapseBtn" title="Thu gọn menu" aria-label="Thu gọn menu">«</button>
+    </div>
     <nav id="nav"></nav>
     <div class="sidefoot" id="sideFoot"></div>
   </aside>
   <div class="scrim" id="scrim"></div>
+
   <div class="main">
     <header class="top">
       <button class="iconbtn menu" id="menuBtn" aria-label="Mở menu">☰</button>
       <button class="iconbtn back" id="backBtn" hidden aria-label="Quay lại">←</button>
-      <div class="filters">
+      <div class="filters" id="filters" role="group" aria-label="Bộ lọc">
+        <div class="sheethead"><b>Bộ lọc</b><button class="btn sm" id="filterDone">Xong</button></div>
         <label class="f"><span>Tỉnh/thành phố</span><select id="fProv"><option>Đang tải…</option></select></label>
         <label class="f wide"><span>Cơ quan, đơn vị</span><select id="fUnit"><option>—</option></select></label>
-        <label class="f"><span>Kỳ đánh giá</span><select id="periodSel" aria-label="Kỳ đánh giá"></select></label>
+        <label class="f"><span>Kỳ đánh giá</span><select id="periodSel"></select></label>
       </div>
+      <button class="btn ghost filterbtn" id="filterBtn" aria-label="Mở bộ lọc">⚲ Bộ lọc</button>
       <div class="topacts">
-        <a class="btn ghost sm" href="#/sync" id="syncBtn">⟳ Đồng bộ</a>
-        <a class="btn sm" href="#/rank">🏆 Bảng xếp hạng</a>
+        <a class="btn ghost" href="#/sync" id="syncBtn" title="Đồng bộ dữ liệu bochiso766">⟳ <span class="lb">Đồng bộ</span></a>
+        <button class="iconbtn" id="themeBtn" title="Giao diện sáng/tối" aria-label="Đổi giao diện sáng/tối">◐</button>
       </div>
     </header>
+
     <div class="pagehead">
-      <div><h1 id="title">Trợ lý Chỉ số 766</h1><div class="sub" id="subtitle"></div></div>
+      <div class="ph-text">
+        <h1 id="title">Trợ lý Chỉ số 766</h1>
+        <div class="sub" id="subtitle"></div>
+        <button class="ctx" id="ctx" type="button"></button>
+      </div>
       <div id="headActs"></div>
     </div>
-    <main id="view"></main>
+    <main id="view" tabindex="-1"></main>
     <footer class="foot">Trợ lý Chỉ số 766 · số liệu công khai từ Cổng Dịch vụ công quốc gia, chi tiết chỉ tiêu từ bochiso766.com theo tài khoản của bạn · chỉ mang tính tham khảo</footer>
   </div>
-  <nav class="bottomnav" id="bottomNav">
-    <a href="#/home" data-nav="home"><span>⌂</span>Trang chủ</a>
-    <a href="#/unit/me" data-nav="unit"><span>◔</span>Tổng quan</a>
+
+  <nav class="bottomnav" id="bottomNav" aria-label="Điều hướng nhanh">
+    <a href="#/unit/me" data-nav="unit" data-also="group"><span>◔</span>Tổng quan</a>
     <a href="#/rank" data-nav="rank"><span>🏆</span>Xếp hạng</a>
-    <a href="#/inbox" data-nav="inbox"><span>🔔︎</span>Thông báo<b class="dot" id="inboxDot2" hidden></b></a>
-    <a href="#" id="moreBtn"><span>☰</span>Menu</a>
+    <a href="#/heatmap" data-nav="heatmap"><span>▦</span>Bảng màu</a>
+    <a href="#/suggest" data-nav="suggest"><span>💡︎</span>Gợi ý</a>
+    <a href="#" id="moreBtn"><span>☰</span>Thêm<b class="dot" id="inboxDot2" hidden></b></a>
   </nav>
+
+  <div class="sheet" id="moreSheet" role="dialog" aria-label="Các trang khác">
+    <div class="sheethead"><b>Tất cả trang</b><button class="btn sm" data-close-sheet>Đóng</button></div>
+    <div id="moreList"></div>
+  </div>
 </div>
-<div id="toast" hidden></div>
-<script src="app.js?v=3"></script>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<script src="app.js?v=4"></script>
 <script>
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>

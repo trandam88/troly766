@@ -3,6 +3,8 @@
  * Nguồn chi tiết: bochiso766.com (người dùng tự đăng nhập, dữ liệu chuyển sang bằng nút dấu trang).
  */
 'use strict';
+/* ghi lại lỗi chạy để tự kiểm tra (không gửi đi đâu) */
+window.__errs = []; addEventListener('error', e => __errs.push(String(e.message))); addEventListener('unhandledrejection', e => __errs.push(String(e.reason)));
 
 const DVCQG = 'https://dichvucong.gov.vn/api/v1/reporting/evaluation/service-results';
 const BOCHI = 'https://bochiso766.com/';
@@ -16,7 +18,7 @@ const fmtInt = n => n == null ? '–' : Math.round(n).toLocaleString('vi-VN');
 const sign = (n, d = 2) => n == null ? '' : (n > 0 ? '+' : n < 0 ? '−' : '') + fmt(Math.abs(n), d);
 const today = () => new Date().toLocaleDateString('sv-SE'); // YYYY-MM-DD theo giờ máy
 const shortName = s => String(s || '').replace(/^UBND\s+/i, '');
-function toast(msg, ms = 2600) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
+function toast(msg, ms = 2800, type = '') { const t = $('#toast'); t.className = type; t.textContent = (type === 'ok' ? '✓ ' : type === 'err' ? '⚠ ' : '') + msg; t.hidden = false; clearTimeout(t._h); t._h = setTimeout(() => t.hidden = true, ms); }
 function download(name, text, type = 'text/csv;charset=utf-8') {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([type.startsWith('text/csv') ? '﻿' + text : text], { type }));
@@ -338,12 +340,12 @@ function indexBochi(b) {
   return b;
 }
 async function acceptBochi(data, how) {
-  if (!data || data.kind !== 'bcs766' || !data.snaps || !data.units) { toast('Dữ liệu không hợp lệ'); return false; }
+  if (!data || data.kind !== 'bcs766' || !data.snaps || !data.units) { toast('Đồng bộ thất bại: dữ liệu nhận được không đúng định dạng bochiso766.', 5000, 'err'); return false; }
   indexBochi(data);
   S.bochi = data; for (const k in _targets) delete _targets[k];
   await store.set('bochi', data);
   if (data.province && !S.cfg.provinceId) { S.cfg.provinceId = data.province.id; S.cfg.provinceName = data.province.name; await saveCfg(); }
-  toast(`Đã nạp dữ liệu bochiso766 (${how}): ${data.province?.name || ''}, ${Object.keys(data.snaps).length} kỳ`);
+  toast(`Đồng bộ thành công (${how}): ${data.province?.name || ''}, ${Object.keys(data.snaps).length} kỳ`, 4000, 'ok');
   route();
   return true;
 }
@@ -371,8 +373,24 @@ function heatColor(r) { // r: 0..1 — dưới 40% đỏ, ~65% vàng, 100% xanh
   const h = Math.round(t * 115);
   return `hsl(${h},${58 + Math.round((1 - Math.abs(t - 0.5) * 2) * 12)}%,${74 + Math.round(t * 2)}%)`;
 }
-const loading = (t = 'Đang tải số liệu…') => `<div class="empty"><span class="spin"></span> ${t}</div>`;
-const errBox = e => `<div class="card"><b class="bad">Không tải được số liệu.</b><div class="small muted">${esc(e.message || e)}</div><button class="btn sm" style="margin-top:8px" onclick="route()">Thử lại</button></div>`;
+/* khung xương khi đang tải */
+const loading = (t = 'Đang tải số liệu…') => `<div class="skel" aria-busy="true" aria-label="${t}">
+  <div class="kpis">${'<div class="kpi"><i class="sk w40"></i><i class="sk w70 h24"></i><i class="sk w50"></i></div>'.repeat(4)}</div>
+  <div class="card"><i class="sk w30 h18"></i>${'<i class="sk w100"></i>'.repeat(5)}</div><div class="tiny muted" style="text-align:center">${t}</div></div>`;
+const loadingMini = (t = 'Đang tải…') => `<div class="empty"><span class="spin"></span> ${t}</div>`;
+/* thông báo lỗi dễ hiểu */
+function friendlyErr(e) {
+  const m = String(e?.message || e || '');
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return 'Không kết nối được Cổng Dịch vụ công quốc gia. Kiểm tra mạng rồi thử lại; số liệu đã tải trước đó vẫn xem được.';
+  if (/HTTP 5\d\d/.test(m)) return 'Máy chủ Cổng Dịch vụ công đang bận hoặc lỗi. Vui lòng thử lại sau ít phút.';
+  if (/HTTP 4\d\d/.test(m)) return 'Yêu cầu số liệu không hợp lệ cho kỳ hoặc đơn vị này.';
+  return 'Đã có lỗi khi xử lý số liệu.';
+}
+const errBox = e => `<div class="card state err"><div class="stateic">⚠</div><div><b>Không tải được số liệu</b><div class="small">${friendlyErr(e)}</div><div class="tiny muted">Chi tiết kỹ thuật: ${esc(e?.message || e)}</div><button class="btn sm" style="margin-top:10px" onclick="route()">Thử lại</button></div></div>`;
+const emptyBox = (title, body = '', act = '') => `<div class="card state"><div class="stateic">○</div><div><b>${title}</b>${body ? `<div class="small muted">${body}</div>` : ''}${act}</div></div>`;
+/* dải thẻ chỉ số chính đầu trang */
+const kpis = items => `<div class="kpis">${items.filter(Boolean).map(k => `<div class="kpi ${k.tone || ''}"><div class="kl">${k.l}</div><div class="kv">${k.v}</div>${k.s ? `<div class="ks">${k.s}</div>` : ''}</div>`).join('')}</div>`;
+const arrow = (d, dec = 2, unit = '') => d == null ? '' : Math.abs(d) < 0.005 ? `<span class="muted">= 0${unit}</span>` : `<span class="${d > 0 ? 'good' : 'bad'}">${d > 0 ? '▲' : '▼'} ${fmt(Math.abs(d), dec)}${unit}</span>`;
 const srcLine = (at, offline) => `<div class="tiny muted" style="text-align:center;margin:6px 0 10px">${offline ? '<span class="tag">Ngoại tuyến</span> ' : ''}Số liệu lúc ${new Date(at).toLocaleString('vi-VN')} · Nguồn: Cổng DVCQG</div>`;
 const needBochi = () => `<div class="card tint"><h2>Cần dữ liệu chi tiết chỉ tiêu</h2><div class="small">Tính năng này dùng tử số/mẫu số từng chỉ tiêu. Hãy đăng nhập bochiso766.com bằng Gmail của bạn và đồng bộ một lần.</div><a class="btn sm" style="margin-top:10px" href="#/sync">Đồng bộ bochiso766</a></div>`;
 
@@ -548,8 +566,8 @@ V.rank = async (args) => {
     <div class="row wrap" style="margin-bottom:8px">${tab !== 'province' ? '<select id="rkProv" class="grow"></select>' : ''}
     <select id="rkGroup" class="grow"><option value="">Tổng điểm</option>${tab === 'province' ? G5.map(g => `<option value="${g.k}">${g.l}</option>`).join('')
       : (S.bochi && S.bochi.province?.id === pid && snapFor(curPeriod().id) ? (S.bochi.groupOrder || []).map(g => `<option value="b:${g}" ${UI.rkGroup === g ? 'selected' : ''}>${esc(gm(g).s)}</option>`).join('') : '<option disabled>Theo nhóm: cần đồng bộ bochiso766 của tỉnh này</option>')}</select>
-    <input id="rkQ" class="grow" placeholder="🔍 Tìm…"></div>
-    <div id="rkChg"></div><div id="rkList">${loading()}</div>`;
+    <input id="rkQ" type="search" class="grow" placeholder="🔍 Tìm…" aria-label="Tìm đơn vị"></div>
+    <div id="rkKpi"></div><div id="rkChg"></div><div id="rkList">${loading()}</div>`;
 };
 V.rank.after = async (args) => {
   const tab = args[0] || (S.cfg.provinceId ? 'commune' : 'province');
@@ -566,7 +584,21 @@ V.rank.after = async (args) => {
     else { const U = await getUnits(pid, p); await rememberNames(U.all); list = U[tab]; scope = pid; at = U.at; offline = U.offline; }
     const prev = await prevMap(p.id, scope);
     const chg = list.filter(x => prev?.[x.id] && (prev[x.id][1] !== x.rank || Math.abs(prev[x.id][0] - x.score) >= 0.01));
-    $('#rkChg').innerHTML = `<div class="card"><h2>Biến động so với hôm trước</h2>${!prev ? '<div class="small muted">Chưa có số liệu hôm trước trên máy này. Mở app mỗi ngày để theo dõi biến động.</div>' : chg.length ? chg.slice(0, 8).map(x => `<div class="between small"><span>${esc(shortName(x.name))}</span><span>${deltaTxt(x, prev[x.id])}</span></div>`).join('') : '<div class="small muted">Chưa có đơn vị nào đổi điểm hay hạng. Cổng thường cập nhật số liệu vào ngày làm việc.</div>'}</div>`;
+    const myIn = list.find(x => x.id === S.cfg.unitId || x.id === S.cfg.provinceId);
+    const avgL = list.length ? list.reduce((a, x) => a + x.score, 0) / list.length : null;
+    $('#rkKpi').innerHTML = kpis([
+      { l: tab === 'province' ? 'Số tỉnh/thành' : tab === 'commune' ? 'Số xã/phường' : 'Số sở/ngành', v: fmtInt(list.length), s: esc(p.label) },
+      list[0] ? { l: 'Cao nhất', v: fmt(list[0].score), s: esc(shortName(list[0].name)) } : null,
+      { l: 'Trung bình', v: fmt(avgL), s: list.length ? `Thấp nhất ${fmt(list[list.length - 1].score)}` : '' },
+      myIn ? { l: 'Đơn vị của tôi', v: `Hạng ${myIn.rank} <small>/ ${list.length}</small>`, s: `${esc(shortName(myIn.name))} · ${fmt(myIn.score)} điểm`, tone: 'pri' } : { l: 'Biến động hôm nay', v: fmtInt(chg.length), s: 'đơn vị đổi điểm/hạng' },
+    ]);
+    $('#rkChg').innerHTML = `<details class="card" ${chg.length ? 'open' : ''}><summary><b>Biến động so với hôm trước</b> <span class="tag">${prev ? chg.length + ' đơn vị' : 'chưa có'}</span></summary><div style="margin-top:8px">${!prev ? '<div class="small muted">Chưa có số liệu hôm trước trên máy này. Mở app mỗi ngày để theo dõi biến động.</div>' : chg.length ? chg.slice(0, 8).map(x => `<div class="between small" style="padding:4px 0"><span>${esc(shortName(x.name))}</span><span>${deltaTxt(x, prev[x.id])}</span></div>`).join('') : '<div class="small muted">Chưa có đơn vị nào đổi điểm hay hạng. Cổng thường cập nhật số liệu vào ngày làm việc.</div>'}</div></details>`;
+    let lim = 30;
+    $('#rkList').addEventListener('click', e => {
+      const m = e.target.closest('[data-more]'); if (!m) return;
+      const k = m.dataset.more; lim = k === 'all' ? 1e9 : k === 'me' ? +m.dataset.idx + 10 : lim + 30; draw();
+      if (k === 'me') $('#rkList .item.me')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
     const draw = () => {
       const q = $('#rkQ').value.trim().toLowerCase(), g = $('#rkGroup').value;
       let L = list, bg = null;
@@ -576,14 +608,18 @@ V.rank.after = async (args) => {
         L = rankList(list.filter(x => by[x.id]).map(x => ({ ...x, gv: by[x.id].score, gmx: by[x.id].mx })), 'gv');
       } else if (g) { UI.rkGroup = null; L = rankList(list.map(x => ({ ...x, gv: x.groups[g].v })), 'gv'); }
       else UI.rkGroup = null;
-      const shown = L.filter(x => !q || x.name.toLowerCase().includes(q));
+      const matched = L.filter(x => !q || x.name.toLowerCase().includes(q));
+      // luôn giữ đơn vị của tôi trong phần đang hiện
+      const meIdx = matched.findIndex(x => x.id === S.cfg.unitId || x.id === S.cfg.provinceId);
+      const shown = matched.slice(0, lim);
+      const moreBtns = matched.length > shown.length ? `<div class="morebtn"><button class="btn ghost" data-more="30">Xem thêm 30 (còn ${matched.length - shown.length})</button><button class="btn ghost" data-more="all">Hiện tất cả ${matched.length}</button>${meIdx >= shown.length ? `<button class="btn soft" data-more="me" data-idx="${meIdx}">◎ Đến đơn vị của tôi (hạng ${matched[meIdx].rank})</button>` : ''}</div>` : '';
       $('#rkList').innerHTML = srcLine(at, offline) + (bg ? `<div class="tiny muted" style="margin:-4px 0 8px;text-align:center">Xếp theo nhóm <b>${esc(gm(bg).s)}</b> · nguồn bochiso766 · bấm đơn vị để xem chi tiết nhóm</div>` : '') + `<div class="list">${shown.map(x => itemRow(x, {
         me: x.id === S.cfg.unitId || x.id === S.cfg.provinceId, value: g ? x.gv : x.score,
         sub: bg ? `Tổng điểm ${fmt(x.score)} · hạng tổng ${list.find(y => y.id === x.id)?.rank}` : prev?.[x.id] ? `Hôm trước: hạng ${prev[x.id][1]}, ${fmt(prev[x.id][0])} điểm` : '',
         href: tab === 'province' ? `#/rank/commune/${x.id}` : bg ? `#/group/${x.id}/${bg}` : `#/unit/${x.id}/${pid}`,
-      })).join('')}</div>` + (shown.length ? '' : '<div class="empty">Không có kết quả</div>');
+      })).join('')}</div>` + moreBtns + (shown.length ? '' : emptyBox('Không tìm thấy đơn vị', 'Thử gõ tên khác hoặc xoá ô tìm kiếm.'));
     };
-    $('#rkQ').oninput = draw; $('#rkGroup').onchange = draw; draw();
+    $('#rkQ').oninput = () => { lim = 30; draw(); }; $('#rkGroup').onchange = () => { lim = 30; draw(); }; draw();
   } catch (e) { $('#rkList').innerHTML = errBox(e); }
 };
 
@@ -621,30 +657,61 @@ function gauge(v, mx) {
     <text x="110" y="108" text-anchor="middle" font-size="40" font-weight="800" fill="${col}">${fmt(v)}</text>
     <text x="110" y="132" text-anchor="middle" font-size="12" fill="var(--muted)">trên ${fmt(mx)} điểm</text></svg>`;
 }
-function lineChart({ labels, series, h = 220, invert = false, dec = 2 }) {
-  const n = labels.length; const all = series.flatMap(s => s.values).filter(v => v != null);
-  if (!n || !all.length) return '<div class="empty small">Chưa có số liệu lịch sử.</div>';
-  const W = innerWidth < 720 ? 400 : 640, H = innerWidth < 720 ? Math.round(h * 0.8) : h, pl = 46, pr = 14, pt = 12, pb = 26;
+/* Biểu đồ đường: vẽ theo đúng bề rộng khung (chữ không bị co), chạm/di chuột để xem số liệu từng ngày */
+const CHARTS = new Map(); let chartSeq = 0;
+function lineChart(cfg) {
+  const { labels, series } = cfg; const all = series.flatMap(s => s.values).filter(v => v != null);
+  if (!labels.length || !all.length) return '<div class="empty small">Chưa có số liệu lịch sử.</div>';
+  const id = 'c' + (++chartSeq); CHARTS.set(id, cfg);
+  return `<div class="chartbox" data-cid="${id}" style="min-height:${cfg.h || 220}px" role="img" aria-label="Biểu đồ ${esc(series.map(s => s.name).join(', '))}"></div>
+    <div class="row wrap tiny muted" style="gap:14px;margin-top:4px">${series.map(s => `<span><i class="lg" style="background:${s.color}${s.dash ? ';opacity:.7' : ''}"></i>${esc(s.name)}</span>`).join('')}${cfg.yLabel ? `<span>· Trục dọc: ${esc(cfg.yLabel)}</span>` : ''}</div>`;
+}
+function drawChart(box) {
+  const cfg = CHARTS.get(box.dataset.cid); if (!cfg) return;
+  const W = Math.max(260, Math.round(box.clientWidth)); if (box._w === W) return; box._w = W;
+  const { labels, series, h = 220, invert = false } = cfg; const n = labels.length;
+  const H = W < 480 ? Math.round(h * 0.85) : h, pl = 44, pr = 12, pt = 12, pb = 28;
+  const all = series.flatMap(s => s.values).filter(v => v != null);
   let lo = Math.min(...all), hi = Math.max(...all); const pad = Math.max((hi - lo) * 0.12, invert ? 1 : 0.25); lo -= pad; hi += pad;
   if (invert) lo = Math.max(0.5, lo);
   const X = i => pl + (W - pl - pr) * (n === 1 ? 0.5 : i / (n - 1));
   const Y = v => invert ? pt + (v - lo) / (hi - lo) * (H - pt - pb) : H - pb - (v - lo) / (hi - lo) * (H - pt - pb);
   let g = '';
-  for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4; const y = Y(v); g += `<line x1="${pl}" x2="${W - pr}" y1="${y}" y2="${y}" stroke="var(--line)"/><text x="${pl - 6}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${fmt(v, invert ? 0 : 1)}</text>`; }
-  const ticks = n < 6 ? [...Array(n).keys()] : [0, 1, 2, 3, 4, 5].map(k => Math.round(k * (n - 1) / 5));
-  ticks.forEach(i => g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--muted)">${ddmm(labels[i])}</text>`);
+  for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4; const y = Y(v); g += `<line x1="${pl}" x2="${W - pr}" y1="${y}" y2="${y}" stroke="var(--line)"/><text class="axl" x="${pl - 6}" y="${y + 4}" text-anchor="end">${fmt(v, invert ? 0 : 1)}</text>`; }
+  const nt = Math.max(2, Math.min(n, Math.floor((W - pl - pr) / 70)));
+  const ticks = [...new Set([...Array(nt).keys()].map(k => Math.round(k * (n - 1) / (nt - 1 || 1))))];
+  ticks.forEach(i => g += `<text class="axl" x="${X(i)}" y="${H - 8}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${ddmm(labels[i])}</text>`);
   for (const s of series) {
     let d = '', pen = false;
     s.values.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
-    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.thin ? 1.5 : 2.5}" ${s.dash ? 'stroke-dasharray="5 4"' : ''} stroke-linejoin="round"/>`;
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.thin ? 1.5 : 2.5}" ${s.dash ? 'stroke-dasharray="5 4"' : ''} stroke-linejoin="round" stroke-linecap="round"/>`;
     const li = s.values.map((v, i) => v == null ? -1 : i).filter(i => i >= 0).pop();
     if (li != null && !s.thin) g += `<circle cx="${X(li)}" cy="${Y(s.values[li])}" r="4" fill="${s.color}"/>`;
   }
-  const bw = (W - pl - pr) / Math.max(1, n - 1);
-  labels.forEach((l, i) => { g += `<rect x="${X(i) - bw / 2}" y="${pt}" width="${bw}" height="${H - pt - pb}" fill="transparent"><title>${l.split('-').reverse().join('/')}\n${series.map(s => `${s.name}: ${s.values[i] == null ? '–' : fmt(s.values[i], dec)}`).join('\n')}</title></rect>`; });
-  return `<svg viewBox="0 0 ${W} ${H}" class="chart">${g}</svg>
-    <div class="row wrap tiny muted" style="gap:14px">${series.map(s => `<span><i class="lg" style="background:${s.color}"></i>${esc(s.name)}</span>`).join('')}</div>`;
+  g += `<line class="cguide" x1="0" x2="0" y1="${pt}" y2="${H - pb}" visibility="hidden"/>` + series.filter(s => !s.thin).map((s, k) => `<circle class="cdot" data-k="${k}" r="5" fill="${s.color}" stroke="var(--card)" stroke-width="2" visibility="hidden"/>`).join('');
+  box.innerHTML = `<svg class="chart" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}</svg><div class="ctip"></div>`;
+  box._geo = { X, Y, n, pl, pr, W };
 }
+function drawCharts(force) { $$('.chartbox[data-cid]').forEach(b => { if (force) b._w = 0; drawChart(b); }); }
+new MutationObserver(() => requestAnimationFrame(() => drawCharts())).observe(document.getElementById('view'), { childList: true, subtree: true });
+window.addEventListener('resize', () => { clearTimeout(drawCharts._t); drawCharts._t = setTimeout(() => drawCharts(), 150); });
+function chartHover(e) {
+  const box = e.target.closest?.('.chartbox'); if (!box || !box._geo) return;
+  const cfg = CHARTS.get(box.dataset.cid); const { X, Y, n, pl, pr, W } = box._geo;
+  const r = box.getBoundingClientRect(); const x = e.clientX - r.left;
+  const i = Math.max(0, Math.min(n - 1, Math.round((x - pl) / ((W - pl - pr) / Math.max(1, n - 1)))));
+  const gx = X(i); const gl = box.querySelector('.cguide'); gl.setAttribute('x1', gx); gl.setAttribute('x2', gx); gl.setAttribute('visibility', 'visible');
+  const solid = cfg.series.filter(s => !s.thin);
+  box.querySelectorAll('.cdot').forEach(c => { const v = solid[+c.dataset.k].values[i]; if (v == null) { c.setAttribute('visibility', 'hidden'); return; } c.setAttribute('cx', gx); c.setAttribute('cy', Y(v)); c.setAttribute('visibility', 'visible'); });
+  const tip = box.querySelector('.ctip');
+  tip.innerHTML = `<b>${cfg.labels[i].split('-').reverse().join('/')}</b>` + cfg.series.map(s => `<div><span><i class="lg" style="background:${s.color}"></i>${esc(s.name)}</span><b>${s.values[i] == null ? '–' : fmt(s.values[i], cfg.dec ?? 2)}</b></div>`).join('');
+  tip.style.display = 'block';
+  const tw = tip.offsetWidth; tip.style.left = Math.min(Math.max(4, gx + 12), r.width - tw - 4) + 'px'; tip.style.top = '6px';
+}
+function chartLeave(e) { const box = e.target.closest?.('.chartbox'); if (!box) return; const t = box.querySelector('.ctip'); if (t) t.style.display = 'none'; box.querySelectorAll('.cguide,.cdot').forEach(x => x.setAttribute('visibility', 'hidden')); }
+document.addEventListener('pointermove', chartHover);
+document.addEventListener('pointerdown', chartHover);
+document.addEventListener('pointerout', e => { if (e.target.closest?.('.chartbox') && !e.relatedTarget?.closest?.('.chartbox')) chartLeave(e); });
 function radar(items) {
   const N = items.length, cx = 160, cy = 130, R = 80; const pt = (i, r) => { const a = -Math.PI / 2 + i * 2 * Math.PI / N; return [cx + Math.cos(a) * R * r, cy + Math.sin(a) * R * r]; };
   let g = '';
@@ -746,8 +813,8 @@ V.unit.after = async (args) => {
       const med = all.map(d => median(d[1].map((r, i) => r && levelOf(hs.H.ids[i]) === level ? r[k] : null)));
       const color = UI.trend === 'total' ? '#3d5a8c' : gm(UI.trend).c;
       box.innerHTML = `<div class="tiny muted" style="margin:4px 0">Kỳ năm ${S.bochi.year || ''} · ${D.length} ngày (${ddmm(D[0][0])}–${ddmm(D[D.length - 1][0])}) · đang hiển thị: <b>${UI.trend === 'total' ? 'Tổng điểm' : esc(gm(UI.trend).s)}</b></div>`
-        + lineChart({ labels: D.map(d => d[0]), series: [{ name: shortName(name), color, values: D.map(d => d[1][hs.pos][k]) }, { name: 'Trung vị cùng cấp', color: '#9aa1b4', values: med, thin: true, dash: true }] })
-        + (UI.trend === 'total' ? `<div class="tiny muted" style="margin-top:10px">Thứ hạng theo ngày (càng cao càng tốt)</div>` + lineChart({ labels: D.map(d => d[0]), series: [{ name: 'Hạng', color: '#df8418', values: D.map(d => d[1][hs.pos][1]) }], h: 150, invert: true, dec: 0 }) : '');
+        + lineChart({ labels: D.map(d => d[0]), series: [{ name: shortName(name), color, values: D.map(d => d[1][hs.pos][k]) }, { name: 'Trung vị cùng cấp', color: '#9aa1b4', values: med, thin: true, dash: true }], yLabel: 'điểm' })
+        + (UI.trend === 'total' ? `<div class="tiny muted" style="margin-top:10px">Thứ hạng theo ngày (càng cao càng tốt)</div>` + lineChart({ labels: D.map(d => d[0]), series: [{ name: 'Hạng', color: '#df8418', values: D.map(d => d[1][hs.pos][1]) }], h: 150, invert: true, dec: 0, yLabel: 'thứ hạng (1 là cao nhất)' }) : '');
     };
     drawTrend();
     el.onclick = e => {
@@ -783,7 +850,7 @@ V.group.after = async (args) => {
       const k = 2 + hs.H.groups.indexOf(grp.g); const D = hs.days;
       const med = D.map(d => median(d[1].map((r, i) => r && levelOf(hs.H.ids[i]) === level ? r[k] : null)));
       const grank = d => { const mine = d[1][hs.pos][k]; return 1 + d[1].filter((r, i) => r && levelOf(hs.H.ids[i]) === level && r[k] > mine + 1e-9).length; };
-      box.innerHTML = `<div class="card"><h2>Điểm nhóm theo ngày</h2>${lineChart({ labels: D.map(d => d[0]), series: [{ name: shortName(name), color: m.c, values: D.map(d => d[1][hs.pos][k]) }, { name: 'Trung vị cùng cấp', color: '#9aa1b4', values: med, thin: true, dash: true }] })}</div>
+      box.innerHTML = `<div class="card"><h2>Điểm nhóm theo ngày</h2>${lineChart({ labels: D.map(d => d[0]), series: [{ name: shortName(name), color: m.c, values: D.map(d => d[1][hs.pos][k]) }, { name: 'Trung vị cùng cấp', color: '#9aa1b4', values: med, thin: true, dash: true }], yLabel: 'điểm' })}</div>
         <div class="card scroll"><table><tr><th class="l">Ngày</th><th>Điểm nhóm</th><th>Thay đổi</th><th>Hạng nhóm</th><th>Tổng điểm</th></tr>${D.slice().reverse().map((d, i, A) => { const v = d[1][hs.pos][k], pv = A[i + 1]?.[1][hs.pos][k]; const dv = pv == null ? null : v - pv; return `<tr><td class="l">${d[0].split('-').reverse().join('/')}</td><td>${fmt(v)}</td><td class="${dv > 0.004 ? 'good' : dv < -0.004 ? 'bad' : 'muted'}">${dv == null ? '' : sign(dv) || '0'}</td><td>${grank(d)}</td><td>${fmt(d[1][hs.pos][0])}</td></tr>`; }).join('')}</table></div>`;
       return;
     }
@@ -817,7 +884,15 @@ V.tthc.after = async (args) => {
   const cols = [['rec', 'Hồ sơ'], ['ontime', 'Đúng hạn'], ['online', 'Nộp trực tuyến'], ['elec', 'KQ điện tử'], ['reused', 'Tái sử dụng'], ['shared', 'Kho cá nhân'], ['pay', 'TT trực tuyến']];
   let sort = 'rec', dir = -1;
   const fields = [...new Set(rows.map(r => r.field))].sort((a, b) => a.localeCompare(b, 'vi'));
-  el.innerHTML = `<div class="card"><b>${esc(S.bochi.unitIndex[id]?.[1] || '')}</b><div class="small muted">${rows.length} thủ tục có hồ sơ · số liệu ngày ${esc((led.date || '').split('-').reverse().join('/'))} · kỳ năm</div>
+  const sumP = k => led.rows.reduce((a, r) => [a[0] + (r[3][k]?.[0] || 0), a[1] + (r[3][k]?.[1] || 0)], [0, 0]);
+  const [ot, otd] = sumP('onTime'), [pd] = sumP('paid'), [fin] = sumP('financial');
+  const recv = rows.reduce((a, r) => a + r.rec, 0);
+  el.innerHTML = kpis([
+    { l: 'Số thủ tục có hồ sơ', v: fmtInt(rows.length), s: `${new Set(rows.map(r => r.field)).size} lĩnh vực` },
+    { l: 'Tổng hồ sơ', v: fmtInt(recv), s: 'kỳ năm' },
+    { l: 'Đúng hạn', v: otd ? fmt(ot / otd * 100, 1) + '%' : '–', s: `${fmtInt(ot)}/${fmtInt(otd)} hồ sơ` },
+    { l: 'Thanh toán trực tuyến', v: fin ? fmt(pd / fin * 100, 1) + '%' : '–', s: `${fmtInt(pd)}/${fmtInt(fin)} hồ sơ có phí` },
+  ]) + `<div class="card"><b>${esc(S.bochi.unitIndex[id]?.[1] || '')}</b><div class="small muted">${rows.length} thủ tục có hồ sơ · số liệu ngày ${esc((led.date || '').split('-').reverse().join('/'))} · kỳ năm</div>
     <div class="row wrap" style="margin-top:8px"><input id="tq" class="grow" placeholder="🔍 Mã hoặc tên thủ tục"><select id="tf"><option value="">Tất cả lĩnh vực</option>${fields.map(f => `<option>${esc(f)}</option>`).join('')}</select><button class="btn ghost sm" id="tX">⤓ Excel</button></div></div>
     <div class="card scroll" id="tbox"></div><div class="tiny muted">Bấm tiêu đề cột để sắp xếp. Ô đỏ: dưới 80%.</div>`;
   const pc = v => v == null ? '<td class="muted">–</td>' : `<td class="${v < 80 ? 'bad' : ''}">${fmt(v, 1)}%</td>`;
@@ -892,18 +967,24 @@ V.sim.after = async (args) => {
   const level = levelOf(id), peers = peerTotals(p.id, level), me = peers.find(x => x.id === id);
   const ms = det.groups.flatMap(g => g.metrics).filter(simulable).sort((a, b) => (b.mx - b.s) - (a.mx - a.s));
   const plan = {};
-  el.innerHTML = `<div class="card"><b style="font-size:17px">${esc(S.bochi.unitIndex[id]?.[1] || '')}</b><div class="tiny muted">${esc(p.label)} · dữ liệu bochiso766 lúc ${new Date(S.bochi.at).toLocaleString('vi-VN')}</div></div>
-    <div class="card"><h2>Kết quả</h2><div class="row" style="gap:20px"><div><div class="tiny muted">Hiện tại</div><div class="big">${fmt(det.total)}</div><div class="tiny muted">Hạng ${me?.rank}/${peers.length}</div></div><div class="big muted">→</div>
-      <div><div class="tiny muted">Dự kiến</div><div class="big pri" id="simS">${fmt(det.total)}</div><div class="tiny muted" id="simR">Hạng ${me?.rank}/${peers.length}</div></div></div>
-      <div class="row wrap" style="margin-top:10px">${me?.rank > 1 ? `<button class="btn soft sm" id="autoUp">↗ Tự động: lên hạng ${me.rank - 1 || 1}</button><select id="autoRank"><option value="">Hạng khác…</option>${peers.filter(x => x.score > det.total).map(x => x.rank).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => b - a).map(r => `<option value="${r}">Lên hạng ${r}</option>`).join('')}</select>` : ''}
-      <button class="btn ghost sm" id="autoScore">⚑ Đạt mức điểm…</button><button class="btn ghost sm" id="simReset">Đặt lại</button></div>
-      <div class="tiny muted" style="margin-top:6px">Ước tính theo công thức điểm của Cổng DVCQG: điểm chỉ tiêu = min(1, tỷ lệ ÷ ngưỡng) × điểm tối đa; hạng dự kiến giả định các đơn vị khác giữ nguyên điểm.</div></div>
-    <div class="card"><h2>Số hồ sơ thêm theo chỉ tiêu</h2>${ms.length ? ms.map(m => `<div class="sim-row"><div><div class="between"><span class="small">${esc(m.name)}</span><span class="tiny bad">mất ${fmt(m.mx - m.s)}</span></div>
+  setSub(`${esc(S.bochi.unitIndex[id]?.[1] || '')} · ${esc(p.label)} · dữ liệu bochiso766 lúc ${new Date(S.bochi.at).toLocaleString('vi-VN')}`);
+  el.innerHTML = `<div class="kpis">
+      <div class="kpi"><div class="kl">Hiện tại</div><div class="kv">${fmt(det.total)} <small>/ ${fmt(det.max)}</small></div><div class="ks">Hạng ${me?.rank}/${peers.length}</div></div>
+      <div class="kpi pri"><div class="kl">Dự kiến</div><div class="kv" id="simS">${fmt(det.total)}</div><div class="ks" id="simR">Hạng ${me?.rank}/${peers.length}</div></div>
+      <div class="kpi"><div class="kl">Điểm thay đổi</div><div class="kv" id="simD">0</div><div class="ks" id="simRk">Hạng giữ nguyên</div></div>
+      <div class="kpi"><div class="kl">Hồ sơ cần thêm</div><div class="kv" id="simN">0</div><div class="ks">tổng các chỉ tiêu</div></div></div>
+    <div class="card"><h2>Tìm cách nhanh nhất</h2>
+      <div class="row wrap">${me?.rank > 1 ? `<button class="btn" id="autoUp">↗ Tự động: lên hạng ${peers.filter(x => x.score > det.total).sort((a, b) => a.score - b.score)[0].rank}</button><select id="autoRank" aria-label="Chọn hạng muốn đạt"><option value="">Lên hạng khác…</option>${peers.filter(x => x.score > det.total).map(x => x.rank).filter((v, i, a) => a.indexOf(v) === i).sort((a, b) => b - a).map(r => `<option value="${r}">Lên hạng ${r}</option>`).join('')}</select>` : '<span class="tag">Đang dẫn đầu</span>'}
+      <button class="btn ghost" id="autoScore">⚑ Đạt mức điểm…</button><button class="btn ghost" id="simReset">↺ Đặt lại</button></div>
+      <div class="tiny muted" style="margin-top:8px">Ước tính theo công thức điểm của Cổng DVCQG: điểm chỉ tiêu = min(1, tỷ lệ ÷ ngưỡng) × điểm tối đa; hạng dự kiến giả định các đơn vị khác giữ nguyên điểm.</div></div>
+    <div class="card"><h2>Số hồ sơ thêm theo chỉ tiêu</h2>${ms.length ? ms.map(m => `<div class="sim-row"><div><div class="between"><b class="small">${esc(m.name)}</b><span class="tag" style="color:var(--bad)">mất ${fmt(m.mx - m.s)}</span></div>
       <div class="tiny muted">Hiện ${fmtInt(m.num)}/${fmtInt(m.den)}${m.target < 1 ? ` (đạt ${Math.round(m.target * 100)}% là đủ điểm)` : ''} · <span data-gain="${m.code}"></span></div>
-      <input type="range" min="0" max="${needToFull(m)}" value="0" data-r="${m.code}"></div><input type="number" min="0" max="${needToFull(m)}" value="0" data-n="${m.code}"></div>`).join('') : '<div class="small muted">Đơn vị đã đạt tối đa ở mọi chỉ tiêu tính theo hồ sơ.</div>'}</div>`;
+      <input type="range" min="0" max="${needToFull(m)}" value="0" data-r="${m.code}" aria-label="Số hồ sơ thêm: ${esc(m.name)}"></div><input type="number" inputmode="numeric" min="0" max="${needToFull(m)}" value="0" data-n="${m.code}" aria-label="Nhập số hồ sơ thêm"></div>`).join('') : emptyBox('Không còn dư địa', 'Đơn vị đã đạt tối đa ở mọi chỉ tiêu tính theo hồ sơ.')}</div>`;
   const update = () => {
-    const s = simulate(det, plan), r = rankWith(peers, id, s);
-    $('#simS').textContent = fmt(s); $('#simR').textContent = `Hạng ${r}/${peers.length} (${sign(s - det.total)} điểm)`;
+    const s = simulate(det, plan), r = rankWith(peers, id, s), dr = (me?.rank || r) - r;
+    $('#simS').textContent = fmt(s); $('#simR').textContent = `Hạng ${r}/${peers.length}`;
+    $('#simD').innerHTML = arrow(s - det.total); $('#simRk').innerHTML = dr > 0 ? `<span class="good">▲ lên ${dr} hạng</span>` : dr < 0 ? `<span class="bad">▼ xuống ${-dr} hạng</span>` : 'Hạng giữ nguyên';
+    $('#simN').textContent = fmtInt(Object.values(plan).reduce((a, x) => a + (x || 0), 0));
     for (const m of ms) { const x = plan[m.code] || 0; $(`[data-gain="${m.code}"]`).textContent = x ? `+${fmtInt(x)} hồ sơ → ${sign(metricScore(m, x) - m.s)} điểm` : `mỗi hồ sơ ${sign(perDossier(m), 4)} điểm`; $(`[data-r="${m.code}"]`).value = x; $(`[data-n="${m.code}"]`).value = x; }
   };
   const setPlan = pl => { for (const k in plan) delete plan[k]; Object.assign(plan, pl); update(); };
@@ -924,8 +1005,24 @@ V.suggest.after = async (args) => {
   const det = unitDetail(p.id, id);
   if (!det) { el.innerHTML = bochiPeriodNote(p.id) || '<div class="card">Không có dữ liệu chi tiết cho đơn vị này.</div>'; return; }
   const sg = suggestions(det); const totalLost = sg.reduce((a, m) => a + m.lost, 0);
-  el.innerHTML = `<div class="card"><b>${esc(S.bochi.unitIndex[id]?.[1] || '')}</b><div class="small muted">${esc(p.label)} · ${fmt(det.total)} / ${fmt(det.max)} điểm · đang mất ${fmt(totalLost)} điểm ở ${sg.length} chỉ tiêu</div></div>
-    <div class="card">${sg.map(m => sugRow(m) + `<div class="noprint" style="margin:-4px 0 6px"><button class="btn ghost sm" data-addtodo="${esc(m.name)}${m.need ? ` — thêm ${fmtInt(m.need)} hồ sơ` : ''}">+ Thêm vào việc cần làm</button></div>`).join('') || '<div class="empty">Không mất điểm chỉ tiêu nào 🎉</div>'}</div>`;
+  const gOf = name => det.groups.find(g => g.label === name)?.g;
+  const easy = sg.filter(m => m.gain).sort((a, b) => b.gain - a.gain)[0];
+  setSub(`${esc(S.bochi.unitIndex[id]?.[1] || '')} · ${esc(p.label)} · xếp theo mức tác động (số điểm đang mất)`);
+  const imp = l => l >= 2 ? ['hi', 'Tác động cao'] : l >= 0.5 ? ['md', 'Tác động vừa'] : ['lo', 'Tác động thấp'];
+  el.innerHTML = kpis([
+      { l: 'Điểm hiện tại', v: `${fmt(det.total)} <small>/ ${fmt(det.max)}</small>`, s: esc(p.label) },
+      { l: 'Đang mất', v: `<span class="bad">${fmt(totalLost)}</span> <small>điểm</small>`, s: `ở ${sg.length} chỉ tiêu`, tone: '' },
+      { l: 'Tác động cao', v: fmtInt(sg.filter(m => m.lost >= 2).length), s: 'chỉ tiêu mất ≥ 2 điểm' },
+      easy ? { l: 'Dễ tăng điểm nhất', v: `${sign(easy.gain, 3)} <small>/hồ sơ</small>`, s: esc(easy.name) } : null,
+    ])
+    + (sg.length ? `<div class="sugs">${sg.map((m, i) => { const [ic, il] = imp(m.lost); const g = gOf(m.group); return `<article class="sug" style="--c:${gm(g).c}">
+      <div class="hd"><div><span class="tag" style="background:${gm(g).c}1f;color:${gm(g).c}">${esc(gm(g).t || m.group)}</span> <span class="imp ${ic}">${il}</span></div><span class="lost">−${fmt(m.lost)}</span></div>
+      <b>${i + 1}. ${esc(m.name)}</b>
+      ${m.den ? `<div class="small">Hiện <b>${fmtInt(m.num)}/${fmtInt(m.den)}</b>${m.target < 1 ? ` · đạt ${Math.round(m.target * 100)}% là đủ điểm` : ''}</div>
+        <div class="bar"><i style="width:${Math.min(100, m.num / m.den / m.target * 100)}%;background:${gm(g).c}"></i></div>
+        <div class="small">Cần thêm <b>${fmtInt(m.need)}</b> hồ sơ/thủ tục để đạt đủ ${fmt(m.mx)} điểm · mỗi hồ sơ <b class="good">${sign(m.gain, 4)}</b> điểm</div>` : '<div class="small muted">Chỉ tiêu không tính theo số hồ sơ.</div>'}
+      <div class="row wrap noprint" style="margin-top:auto"><button class="btn ghost sm" data-addtodo="${esc(m.name)}${m.need ? ` — thêm ${fmtInt(m.need)} hồ sơ` : ''}">+ Việc cần làm</button>${m.den ? `<a class="btn soft sm" href="#/sim/${id}">⚖︎ Mô phỏng</a>` : ''}${g ? `<a class="btn soft sm" href="#/group/${id}/${g}">Chi tiết ›</a>` : ''}</div></article>`; }).join('')}</div>`
+      : emptyBox('Không mất điểm chỉ tiêu nào 🎉', 'Đơn vị đang đạt tối đa ở mọi chỉ tiêu có dữ liệu.'));
 };
 
 /* ----- So sánh ----- */
@@ -945,6 +1042,15 @@ V.compare.after = async () => {
       const groups = dets.find(Boolean)?.groups.map(g => [g.g, g.label]) || [];
       const best = (vals) => Math.max(...vals.filter(v => v != null));
       const totals = L.map(u => u.score);
+      if (isPhone()) { // điện thoại: mỗi đơn vị một tab, so với giá trị tốt nhất trong nhóm đã chọn
+        const ti = Math.min(UI.cmpTab || 0, L.length - 1); const u = L[ti], d = dets[ti];
+        $('#cmpOut').innerHTML = `<div class="seg" style="overflow-x:auto">${L.map((x, i) => `<button class="${i === ti ? 'on' : ''}" data-ctab="${i}">${esc(shortName(x.name))}</button>`).join('')}</div>
+          <div class="card cmpcard"><div class="between"><b>${esc(u.name)}</b><span class="tag">Hạng ${u.rank}</span></div>
+          <div class="row" style="justify-content:space-between"><span>Tổng điểm</span><b class="${u.score === best(totals) ? 'good' : ''}">${fmt(u.score)} ${u.score === best(totals) ? '★' : `<span class="tiny muted">(cao nhất ${fmt(best(totals))})</span>`}</b></div>
+          ${groups.map(([g, label]) => { const vals = dets.map(dd => dd?.groups.find(x => x.g === g)?.s); const gg = d?.groups.find(x => x.g === g); const v = gg?.s; return `<div class="row" style="display:block"><div class="between"><span class="small">${esc(gm(g).s || label)}</span><b class="${v === best(vals) ? 'good' : ''}">${fmt(v)} <span class="tiny muted">/ ${fmt(gg?.mx)}</span> ${v === best(vals) ? '★' : ''}</b></div><div class="bar"><i style="width:${gg?.mx ? v / gg.mx * 100 : 0}%;background:${gm(g).c}"></i></div></div>`; }).join('')}
+          ${groups.length ? '<div class="tiny muted" style="margin-top:6px">★ cao nhất trong các đơn vị đang so sánh</div>' : '<div class="tiny muted">Đồng bộ bochiso766 để so sánh theo từng nhóm chỉ số.</div>'}</div>`;
+        return;
+      }
       let html = `<div class="card scroll"><table><tr><th class="l">Chỉ tiêu</th>${L.map(u => `<th>${esc(shortName(u.name))}</th>`).join('')}</tr>
         <tr><td><b>Tổng điểm</b></td>${L.map((u, i) => `<td><b class="${totals[i] === best(totals) ? 'good' : ''}">${fmt(u.score)}</b></td>`).join('')}</tr>
         <tr><td>Hạng</td>${L.map(u => `<td>${u.rank}</td>`).join('')}</tr>`;
@@ -962,6 +1068,8 @@ V.compare.after = async () => {
       if (a) { if (sel.size >= 10) return toast('Tối đa 10 đơn vị'); sel.add(a.dataset.add); $('#cmpQ').value = ''; $('#cmpRes').innerHTML = ''; draw(); }
       if (r) { sel.delete(r.dataset.rm); draw(); }
     };
+    $('#cmpOut').onclick = e => { const t = e.target.closest('[data-ctab]'); if (t) { UI.cmpTab = +t.dataset.ctab; draw(); } };
+    onResize(draw);
     draw();
   } catch (e) { $('#cmpPick').innerHTML = errBox(e); }
 };
@@ -985,20 +1093,81 @@ V.heatmap.after = async () => {
   });
   const totMax = G.reduce((a, x) => a + (x.mx || 0), 0);
   const avgTot = peers.length ? peers.reduce((a, x) => a + x.score, 0) / peers.length : null;
-  const cell = (x, id) => {
-    const r = x.by[id]; if (!r || !r.mx) return '<td class="hmc">–</td>';
-    return `<td class="hmc" style="background:${heatColor(r.score / r.mx)}"><b>${fmt(r.score)}</b><small>hạng ${r.rank}</small></td>`;
-  };
   const label = g => S.bochi.groupLabels?.[g.g] || g.label || g.g;
-  el.innerHTML = `<div class="seg"><button class="${lv === 'COMMUNE' ? 'on' : ''}" data-go="#/heatmap/COMMUNE">Xã/phường</button><button class="${lv === 'PROVINCE' ? 'on' : ''}" data-go="#/heatmap/PROVINCE">Sở/ngành</button></div>
-    <div class="small muted" style="margin-bottom:8px">${esc(S.bochi.province?.name || '')} · ${peers.length} đơn vị · ${esc(p.label)}. Màu theo tỷ lệ điểm đạt được trên điểm tối đa của nhóm: đỏ thấp, vàng trung bình, xanh cao. Chữ nhỏ là thứ hạng trong nhóm chỉ số.</div>
-    <div class="row noprint" style="margin-bottom:8px"><button class="btn ghost sm" id="hmX">⤓ Xuất Excel</button><input id="hmQ" class="grow" placeholder="🔍 Tìm đơn vị"></div>
-    <div class="card scroll" style="padding:0"><table class="hm"><thead><tr><th>Hạng</th><th class="l">Đơn vị</th><th>Tổng điểm</th>${G.map(x => `<th class="wrapth" title="${esc(label(x.g))}">${esc(label(x.g))}<br><span class="muted">(${fmt(x.mx)})</span></th>`).join('')}</tr></thead>
-    <tbody><tr class="avgrow"><td></td><td class="l">Trung bình</td><td class="hmc" style="background:${heatColor(totMax ? avgTot / totMax : 0)}"><b>${fmt(avgTot)}</b></td>${G.map(x => `<td class="hmc" style="background:${heatColor(x.mx ? x.avg / x.mx : 0)}"><b>${fmt(x.avg)}</b></td>`).join('')}</tr>
-    ${peers.map(u => `<tr data-q="${esc(u.name.toLowerCase())}" ${u.id === S.cfg.unitId ? 'class="meRow"' : ''}><td>${u.rank}</td><td class="l" data-go="#/unit/${u.id}" style="cursor:pointer">${esc(u.name)}</td><td class="hmc" style="background:${heatColor(totMax ? u.score / totMax : 0)}"><b>${fmt(u.score)}</b></td>${G.map(x => cell(x, u.id)).join('')}</tr>`).join('')}</tbody></table></div>`;
-  $('#hmQ').oninput = e => { const v = e.target.value.trim().toLowerCase(); $$('.hm tr[data-q]').forEach(tr => tr.hidden = v && !tr.dataset.q.includes(v)); };
+  const short = g => gm(g.g).t || label(g);
+  /* ---- trạng thái hiển thị (sắp xếp, tìm kiếm, số dòng) ---- */
+  const st = UI.hm && UI.hm.lv === lv ? UI.hm : (UI.hm = { lv, sort: 'rank', dir: 1, q: '', n: 30 });
+  const rows = peers.map(u => ({ id: u.id, name: u.name, rank: u.rank, score: u.score, g: G.map(x => x.by[u.id] || null) }));
+  const meRow = rows.find(r => r.id === S.cfg.unitId);
+  const sortVal = (r, k) => k === 'rank' ? r.rank : k === 'name' ? r.name : k === 'total' ? r.score : (r.g[+k.slice(1)]?.score ?? -1);
+  const sorted = () => {
+    const q = st.q.trim().toLowerCase();
+    const L = rows.filter(r => !q || r.name.toLowerCase().includes(q));
+    const k = st.sort, d = st.dir;
+    return L.sort((a, b) => { const va = sortVal(a, k), vb = sortVal(b, k); return (typeof va === 'string' ? va.localeCompare(vb, 'vi') : va - vb) * d; });
+  };
+  const defDir = k => (k === 'rank' || k === 'name') ? 1 : -1; // điểm: cao xuống thấp
+  const arrowOf = k => st.sort === k ? (st.dir === defDir(k) ? (k === 'rank' || k === 'name' ? '▲' : '▼') : (k === 'rank' || k === 'name' ? '▼' : '▲')) : '';
+  /* ---- KPI ---- */
+  const weakest = G.filter(x => x.mx).slice().sort((a, b) => a.avg / a.mx - b.avg / b.mx)[0];
+  const top = peers[0];
+  el.innerHTML = `<div class="seg" style="max-width:420px"><button class="${lv === 'COMMUNE' ? 'on' : ''}" data-go="#/heatmap/COMMUNE">Xã/phường</button><button class="${lv === 'PROVINCE' ? 'on' : ''}" data-go="#/heatmap/PROVINCE">Sở/ngành</button></div>
+    ${kpis([
+      { l: 'Số đơn vị', v: fmtInt(peers.length), s: `${esc(shortName(S.bochi.province?.name || ''))} · ${esc(p.label)}` },
+      { l: 'Điểm trung bình', v: `${fmt(avgTot)} <small>/ ${fmt(totMax)}</small>`, s: top ? `Cao nhất: ${esc(shortName(top.name))} ${fmt(top.score)}` : '' },
+      meRow ? { l: 'Đơn vị của tôi', v: `Hạng ${meRow.rank} <small>/ ${peers.length}</small>`, s: `${esc(shortName(meRow.name))} · ${fmt(meRow.score)} điểm`, tone: 'pri' } : null,
+      weakest ? { l: 'Nhóm thấp nhất (TB)', v: `${fmt(weakest.avg / weakest.mx * 100, 1)}%`, s: esc(label(weakest.g)) } : null,
+    ])}
+    <div class="hmbar noprint">
+      <input id="hmQ" type="search" placeholder="🔍 Tìm đơn vị…" value="${esc(st.q)}" aria-label="Tìm đơn vị">
+      <select id="hmSort" aria-label="Sắp xếp theo"><option value="rank">Sắp xếp: Hạng tổng</option><option value="total">Tổng điểm</option>${G.map((x, i) => `<option value="g${i}">${esc(label(x.g))}</option>`).join('')}<option value="name">Tên đơn vị</option></select>
+      ${meRow ? '<button class="btn soft" id="hmMe">◎ Đến đơn vị của tôi</button>' : ''}
+      <button class="btn ghost" id="hmX">⤓ Xuất Excel</button>
+    </div>
+    <div class="legend" style="margin-bottom:10px">Tỷ lệ điểm đạt/điểm tối đa của nhóm:
+      <span><i class="c0"></i>&lt; 50%</span><span><i class="c1"></i>50–70%</span><span><i class="c2"></i>70–85%</span><span><i class="c3"></i>85–95%</span><span><i class="c4"></i>≥ 95%</span>
+      <span class="muted">· chữ nhỏ: hạng trong nhóm</span></div>
+    <div id="hmBody"></div>`;
+  $('#hmSort').value = st.sort;
+  const body = $('#hmBody');
+  const tdCell = (r, mx) => !r || !mx ? '<td class="hmc">–</td>' : `<td class="hmc ${hmClass(r.score / mx)}"><b>${fmt(r.score)}</b><small>hạng ${r.rank}</small></td>`;
+  function renderTable(L) {
+    const th = (k, t, cls = '') => `<th class="sortable ${cls}" data-sort="${k}" aria-sort="${st.sort === k ? (st.dir > 0 ? 'ascending' : 'descending') : 'none'}">${t}<span class="arr">${arrowOf(k)}</span></th>`;
+    body.innerHTML = `<div class="hmwrap" id="hmWrap"><table class="hm"><thead><tr>${th('rank', 'Hạng', 'sc1')}${th('name', 'Đơn vị', 'sc2 l')}${th('total', 'Tổng điểm<br><span class="muted">(' + fmt(totMax) + ')</span>')}${G.map((x, i) => th('g' + i, `${esc(label(x.g))}<br><span class="muted">(${fmt(x.mx)})</span>`, 'wrapth')).join('')}</tr></thead>
+      <tbody><tr class="avgrow"><td class="sc1"></td><td class="sc2">Trung bình</td><td class="hmc ${hmClass(totMax ? avgTot / totMax : 0)}"><b>${fmt(avgTot)}</b></td>${G.map(x => `<td class="hmc ${hmClass(x.mx ? x.avg / x.mx : 0)}"><b>${fmt(x.avg)}</b></td>`).join('')}</tr>
+      ${L.slice(0, st.n).map(u => `<tr ${u.id === S.cfg.unitId ? 'class="meRow" id="hmMeRow"' : ''}><td class="sc1">${u.rank}</td><td class="sc2"><a href="#/unit/${u.id}">${esc(u.name)}</a></td><td class="hmc ${hmClass(totMax ? u.score / totMax : 0)}"><b>${fmt(u.score)}</b></td>${u.g.map((r, i) => tdCell(r, r?.mx ?? G[i].mx)).join('')}</tr>`).join('')}</tbody></table></div>`;
+    const hd = $('#hmWrap thead'); if (hd) $('#hmWrap table').style.setProperty('--hh', hd.offsetHeight + 'px');
+  }
+  function renderCards(L) {
+    body.innerHTML = `<div class="ucards">${L.slice(0, st.n).map(u => `<article class="ucard ${u.id === S.cfg.unitId ? 'me' : ''}" ${u.id === S.cfg.unitId ? 'id="hmMeRow"' : ''}>
+      <div class="uchead"><div class="rk ${u.rank <= 3 ? 'top' : ''}">${u.rank}</div><a class="nm" href="#/unit/${u.id}" style="color:inherit;text-decoration:none">${esc(u.name)}</a><span class="tot ${hmClass(totMax ? u.score / totMax : 0)}">${fmt(u.score)}</span></div>
+      <div class="ucgrid">${u.g.map((r, i) => { const mx = r?.mx ?? G[i].mx; const ratio = r && mx ? r.score / mx : 0; return `<div class="ucg"><div class="gn">${esc(short(G[i].g))}</div>
+        <div class="gv">${r ? fmt(r.score) : '–'} <small>/ ${fmt(mx)}</small></div><div class="gr">${r ? 'hạng ' + r.rank : ''}</div><div class="pb"><i class="${hmClass(ratio)}" style="width:${Math.round(ratio * 100)}%"></i></div></div>`; }).join('')}</div></article>`).join('')}</div>`;
+  }
+  function render() {
+    const L = sorted();
+    if (!L.length) { body.innerHTML = emptyBox('Không tìm thấy đơn vị', 'Thử gõ tên khác, ví dụ "Thịnh Minh".'); return; }
+    isPhone() ? renderCards(L) : renderTable(L);
+    if (L.length > st.n) body.insertAdjacentHTML('beforeend', `<div class="morebtn noprint"><button class="btn ghost" data-more="30">Xem thêm 30 (còn ${L.length - st.n})</button><button class="btn ghost" data-more="all">Hiện tất cả ${L.length}</button></div>`);
+    else if (L.length > 30) body.insertAdjacentHTML('beforeend', `<div class="morebtn tiny muted">Đang hiện đủ ${L.length} đơn vị</div>`);
+  }
+  render(); onResize(render);
+  $('#hmQ').oninput = e => { st.q = e.target.value; st.n = 30; render(); };
+  $('#hmSort').onchange = e => { st.sort = e.target.value; st.dir = defDir(st.sort); render(); };
+  body.addEventListener('click', e => {
+    const h = e.target.closest('[data-sort]');
+    if (h) { const k = h.dataset.sort; if (st.sort === k) st.dir = -st.dir; else { st.sort = k; st.dir = defDir(k); } $('#hmSort').value = k; render(); return; }
+    const m = e.target.closest('[data-more]'); if (m) { st.n = m.dataset.more === 'all' ? 1e9 : st.n + 30; render(); }
+  });
+  $('#hmMe') && ($('#hmMe').onclick = () => {
+    st.q = ''; $('#hmQ').value = '';
+    const idx = sorted().findIndex(r => r.id === S.cfg.unitId); if (idx >= st.n) st.n = idx + 10;
+    render(); const r = $('#hmMeRow'); if (r) r.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
   $('#hmX').onclick = () => download(`bang-mau-${lv}-${p.id}.csv`, csv([['Hạng', 'Đơn vị', 'Tổng điểm', ...G.flatMap(x => [label(x.g), 'Hạng nhóm'])], ...peers.map(u => [u.rank, u.name, u.score, ...G.flatMap(x => x.by[u.id] ? [x.by[u.id].score, x.by[u.id].rank] : ['', ''])])]));
 };
+/* thang màu 5 bậc, dễ phân biệt, chữ đậm trên nền nhạt (tương phản ≥ 4.5:1) */
+function hmClass(r) { return r < 0.5 ? 'c0' : r < 0.7 ? 'c1' : r < 0.85 ? 'c2' : r < 0.95 ? 'c3' : 'c4'; }
 
 /* ----- Báo cáo hạng các tỉnh ----- */
 V.provreport = async () => `<div id="pr">${loading('Đang tải số liệu các tháng…')}</div>`;
@@ -1009,10 +1178,18 @@ V.provreport.after = async () => {
     const res = await Promise.all(months.map(m => getProvinces(m).catch(() => null)));
     const yr = await getProvinces(PERIODS[0]);
     const rows = yr.list.map(pv => ({ pv, ranks: res.map(r => r?.list.find(x => x.id === pv.id)) }));
-    el.innerHTML = `<div class="row noprint" style="margin-bottom:8px"><button class="btn sm" id="prX">⤓ Xuất Excel (CSV)</button><button class="btn ghost sm" onclick="print()">⎙ In</button></div>
-      <div class="card scroll"><table><tr><th>#</th><th class="l">Tỉnh/thành</th><th>${esc(PERIODS[0].label)}</th>${months.map(m => `<th>T${+m.id.slice(-2)}</th>`).join('')}</tr>
-      ${rows.map(({ pv, ranks }) => `<tr ${pv.id === S.cfg.provinceId ? 'style="background:var(--pri-2)"' : ''}><td>${pv.rank}</td><td class="l">${esc(shortName(pv.name))}</td><td><b>${fmt(pv.score)}</b></td>${ranks.map(r => `<td title="${r ? fmt(r.score) + ' điểm' : ''}">${r ? r.rank : '–'}</td>`).join('')}</tr>`).join('')}</table></div>
-      <div class="tiny muted">Ô tháng là thứ hạng; di chuột để xem điểm.</div>`;
+    const mine = rows.find(r => r.pv.id === S.cfg.provinceId);
+    const mineR = mine ? mine.ranks.filter(Boolean) : [];
+    const bestM = mineR.length ? mineR.reduce((a, r) => r.rank < a.rank ? r : a) : null;
+    el.innerHTML = kpis([
+      { l: 'Số tỉnh/thành', v: fmtInt(rows.length), s: esc(PERIODS[0].label) },
+      rows[0] ? { l: 'Dẫn đầu năm', v: fmt(rows[0].pv.score), s: esc(shortName(rows[0].pv.name)) } : null,
+      mine ? { l: 'Tỉnh của tôi', v: `Hạng ${mine.pv.rank} <small>/ ${rows.length}</small>`, s: `${esc(shortName(mine.pv.name))} · ${fmt(mine.pv.score)} điểm`, tone: 'pri' } : null,
+      bestM ? { l: 'Tháng tốt nhất', v: `Hạng ${bestM.rank}`, s: `${fmt(bestM.score)} điểm` } : null,
+    ]) + `<div class="row noprint" style="margin-bottom:10px"><button class="btn" id="prX">⤓ Xuất Excel</button><button class="btn ghost" onclick="print()">⎙ In</button></div>
+      <div class="card scroll" style="padding:0"><table><thead><tr><th>#</th><th class="l">Tỉnh/thành</th><th>${esc(PERIODS[0].label)}</th>${months.map(m => `<th>T${+m.id.slice(-2)}</th>`).join('')}</tr></thead><tbody>
+      ${rows.map(({ pv, ranks }) => `<tr ${pv.id === S.cfg.provinceId ? 'class="meRow"' : ''}><td>${pv.rank}</td><td class="l">${esc(shortName(pv.name))}</td><td><b>${fmt(pv.score)}</b></td>${ranks.map(r => `<td title="${r ? fmt(r.score) + ' điểm' : ''}">${r ? r.rank : '<span class="muted">–</span>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+      <div class="tiny muted">Ô tháng là thứ hạng; di chuột hoặc giữ ngón tay để xem điểm. "–": Cổng chưa công bố số liệu tháng đó.</div>`;
     $('#prX').onclick = () => download(`hang-cac-tinh-${PERIODS[0].id}.csv`, csv([['Hạng', 'Tỉnh/thành', PERIODS[0].label, ...months.flatMap(m => [m.label + ' - điểm', m.label + ' - hạng'])], ...rows.map(({ pv, ranks }) => [pv.rank, pv.name, pv.score, ...ranks.flatMap(r => r ? [r.score, r.rank] : ['', ''])])]));
   } catch (e) { el.innerHTML = errBox(e); }
 };
@@ -1027,7 +1204,13 @@ V.changes.after = async () => {
   if (scope !== 'P') await getUnits(scope, p).catch(() => null); else await getProvinces(p).catch(() => null);
   const h = await loadHist(p.id, scope); const names = await store.get('names') || {};
   const days = Object.keys(h).sort().reverse();
-  el.innerHTML = `<div class="card"><div class="between"><h2>Điểm, hạng theo ngày · ${esc(p.label)}</h2><button class="btn sm noprint" id="chgX">⤓ Excel</button></div>
+  const me0 = days[0] && h[days[0]][S.cfg.unitId], me1 = days[1] && h[days[1]][S.cfg.unitId];
+  el.innerHTML = kpis([
+    { l: 'Số ngày đã ghi', v: fmtInt(days.length), s: days.length ? `từ ${days[days.length - 1].split('-').reverse().join('/')}` : 'chưa có' },
+    me0 ? { l: 'Điểm mới nhất', v: fmt(me0[0]), s: me1 ? `so với ngày trước: ${arrow(me0[0] - me1[0])}` : '', tone: 'pri' } : null,
+    me0 ? { l: 'Hạng mới nhất', v: `${me0[1]}`, s: me1 ? (me1[1] - me0[1] > 0 ? `<span class="good">▲ lên ${me1[1] - me0[1]}</span>` : me1[1] - me0[1] < 0 ? `<span class="bad">▼ xuống ${me0[1] - me1[1]}</span>` : 'giữ nguyên') : '' } : null,
+    { l: 'Đơn vị theo dõi', v: fmtInt(ids.length), s: 'gồm đơn vị của tôi' },
+  ]) + `<div class="card"><div class="between"><h2>Điểm, hạng theo ngày · ${esc(p.label)}</h2><button class="btn sm noprint" id="chgX">⤓ Excel</button></div>
     <div class="small muted">App ghi lại số liệu mỗi ngày bạn mở. Bản APK sẽ tự kiểm tra hằng ngày.</div></div>
     <div class="card scroll"><table><tr><th class="l">Ngày</th>${ids.map(id => `<th>${esc(shortName(names[id] || id))}</th>`).join('')}</tr>
     ${days.map(d => `<tr><td class="l">${d.split('-').reverse().join('/')}</td>${ids.map(id => `<td>${h[d][id] ? `${fmt(h[d][id][0])} <span class="muted">#${h[d][id][1]}</span>` : '–'}</td>`).join('')}</tr>`).join('')}</table></div>`;
@@ -1048,8 +1231,8 @@ V.report.after = async (args) => {
       <div class="card"><div class="tiny muted">BÁO CÁO KẾT QUẢ BỘ CHỈ SỐ PHỤC VỤ NGƯỜI DÂN, DOANH NGHIỆP</div><h2 style="font-size:20px;margin-top:4px">${esc(name)}</h2>
       <div class="small">Kỳ: ${esc(p.label)} · Ngày lập: ${new Date().toLocaleDateString('vi-VN')}</div>
       ${me ? `<div class="stats" style="margin-top:10px"><div class="stat"><div class="tiny muted">Tổng điểm</div><div class="v">${fmt(me.score)}</div></div><div class="stat"><div class="tiny muted">Xếp hạng</div><div class="v">${me.rank}/${peers.length}</div></div><div class="stat"><div class="tiny muted">Trung bình cùng cấp</div><div class="v">${fmt(peers.reduce((a, x) => a + x.score, 0) / peers.length)}</div></div></div>` : ''}</div>
-      ${det ? `<div class="card"><h2>Điểm theo nhóm chỉ số</h2><table><tr><th class="l">Nhóm</th><th>Điểm</th><th>Tối đa</th><th>Tỷ lệ</th></tr>${det.groups.map(g => `<tr><td class="l">${esc(g.label)}</td><td>${fmt(g.s)}</td><td>${fmt(g.mx)}</td><td>${fmt(g.mx ? g.s / g.mx * 100 : 0, 1)}%</td></tr>`).join('')}</table></div>
-      <div class="card"><h2>Chỉ tiêu cần cải thiện</h2>${sg.length ? `<table><tr><th class="l">Chỉ tiêu</th><th>Hiện tại</th><th>Mất điểm</th><th>Cần thêm</th></tr>${sg.map(m => `<tr><td class="l" style="white-space:normal">${esc(m.name)}</td><td>${m.den ? `${fmtInt(m.num)}/${fmtInt(m.den)}` : '–'}</td><td class="bad">${fmt(m.lost)}</td><td>${m.need != null ? fmtInt(m.need) : '–'}</td></tr>`).join('')}</table>` : 'Không có.'}</div>` : (S.bochi ? '' : needBochi())}
+      ${det ? `<div class="card"><h2>Điểm theo nhóm chỉ số</h2><div class="scroll"><table><tr><th class="l">Nhóm</th><th>Điểm</th><th>Tối đa</th><th>Tỷ lệ</th></tr>${det.groups.map(g => `<tr><td class="l">${esc(g.label)}</td><td>${fmt(g.s)}</td><td>${fmt(g.mx)}</td><td>${fmt(g.mx ? g.s / g.mx * 100 : 0, 1)}%</td></tr>`).join('')}</table></div></div>
+      <div class="card"><h2>Chỉ tiêu cần cải thiện</h2>${sg.length ? `<div class="scroll"><table><tr><th class="l">Chỉ tiêu</th><th>Hiện tại</th><th>Mất điểm</th><th>Cần thêm</th></tr>${sg.map(m => `<tr><td class="l" style="white-space:normal">${esc(m.name)}</td><td>${m.den ? `${fmtInt(m.num)}/${fmtInt(m.den)}` : '–'}</td><td class="bad">${fmt(m.lost)}</td><td>${m.need != null ? fmtInt(m.need) : '–'}</td></tr>`).join('')}</table></div>` : 'Không có.'}</div>` : (S.bochi ? '' : needBochi())}
       <div class="tiny muted">Nguồn: Cổng Dịch vụ công quốc gia${det ? '; chi tiết chỉ tiêu từ bochiso766.com' : ''}.</div>`;
     $('#rpX').onclick = () => {
       const rows = [['Đơn vị', name], ['Kỳ', p.label], ['Tổng điểm', me?.score], ['Xếp hạng', me ? `${me.rank}/${peers.length}` : ''], [], ['Nhóm', 'Chỉ tiêu', 'Tử số', 'Mẫu số', 'Tỷ lệ %', 'Điểm', 'Tối đa', 'Mất điểm']];
@@ -1134,7 +1317,7 @@ V.sync = () => {
 };
 V.sync.after = () => {
   $('#openB').onclick = () => { const w = window.open(BOCHI + (S.cfg.unitId ? '#tl766=' + S.cfg.unitId : ''), 'bochiso766'); if (!w) toast('Trình duyệt chặn cửa sổ mới — hãy cho phép popup'); };
-  $('#fileIn').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { await acceptBochi(JSON.parse(await f.text()), 'từ tệp'); } catch (er) { toast('Tệp không đọc được: ' + er.message); } };
+  $('#fileIn').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { await acceptBochi(JSON.parse(await f.text()), 'từ tệp'); } catch (er) { toast('Đồng bộ thất bại: tệp không đọc được (' + er.message + ')', 5000, 'err'); } };
   $('#copyC').onclick = () => { navigator.clipboard?.writeText($('#codeTa').value).then(() => toast('Đã sao chép')); };
   $('#delB') && ($('#delB').onclick = async () => { if (!confirm('Xoá dữ liệu bochiso766 đã lưu trên máy này?')) return; S.bochi = null; await store.del('bochi'); route(); });
 };
@@ -1170,18 +1353,33 @@ const NAV = [
 ];
 function buildNav() {
   $('#nav').innerHTML = NAV.map(([sec, items]) => `<div class="navsec">${sec}</div>` + items.map(([h, i, l, also]) =>
-    `<a href="#/${h}" data-nav="${h.split('/')[0]}" ${also ? `data-also="${also}"` : ''}><span class="ic">${i}</span><span class="lb">${l}</span>${h === 'inbox' ? '<b class="dot" id="inboxDot" hidden></b>' : ''}</a>`).join('')).join('');
+    `<a href="#/${h}" data-nav="${h.split('/')[0]}" ${also ? `data-also="${also}"` : ''} title="${l}"><span class="ic">${i}</span><span class="lb">${l}</span>${h === 'inbox' ? '<b class="dot" id="inboxDot" hidden></b>' : ''}</a>`).join('')).join('');
+  $('#moreList').innerHTML = NAV.map(([sec, items]) => `<div class="navsec">${sec}</div><div class="moregrid">` + items.map(([h, i, l, also]) =>
+    `<a href="#/${h}" data-nav="${h.split('/')[0]}" ${also ? `data-also="${also}"` : ''}><span class="ic">${i}</span>${l}</a>`).join('') + '</div>').join('');
 }
 function sideFoot() {
   const b = S.bochi;
   $('#sideFoot').innerHTML = `<div class="sidecard"><div class="tiny muted">Đơn vị của tôi</div><b class="small">${esc(S.cfg.unitName || 'Chưa chọn')}</b><div class="tiny muted">${esc(shortName(S.cfg.provinceName || ''))}</div></div>
     <div class="sidecard ${b ? '' : 'warnbox'}"><div class="tiny muted">Dữ liệu bochiso766</div>${b ? `<b class="small">${esc(shortName(b.province?.name || ''))}</b><div class="tiny muted">Đồng bộ ${new Date(b.at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</div>` : '<b class="small">Chưa đồng bộ</b>'}
     <a class="btn sm" href="#/sync" style="margin-top:6px;width:100%;justify-content:center">⟳ Đồng bộ</a></div>`;
+  const per = curPeriod().label;
+  $('#ctx').innerHTML = `<span>⚲</span> ${esc(S.cfg.unitName || 'Chưa chọn đơn vị')} · ${esc(per)}`;
 }
 function setTitle(t) { $('#title').textContent = t; }
 function setSub(h) { $('#subtitle').innerHTML = h; }
 function setActs(h) { $('#headActs').innerHTML = h; }
-const openSide = on => document.body.classList.toggle('sideopen', on);
+const openSide = on => { document.body.classList.toggle('sideopen', on); if (on) openSheet(null); };
+function openSheet(id) { // id: 'filters' | 'moreSheet' | null
+  ['filters', 'moreSheet'].forEach(k => $('#' + k).classList.toggle('open', k === id));
+  document.body.classList.toggle('sheetopen', !!id);
+}
+function setCollapsed(on) { document.body.classList.toggle('navmini', on); $('#collapseBtn').textContent = on ? '»' : '«'; $('#collapseBtn').title = on ? 'Mở rộng menu' : 'Thu gọn menu'; }
+/* đang ở khổ điện thoại? (khớp với mốc 767px trong CSS) */
+const isPhone = () => matchMedia('(max-width: 767px)').matches;
+/* vẽ lại phần phụ thuộc khổ màn hình (bảng ↔ thẻ, biểu đồ) khi đổi kích thước */
+let redrawFns = []; let _rz;
+function onResize(fn) { redrawFns.push(fn); }
+window.addEventListener('resize', () => { clearTimeout(_rz); _rz = setTimeout(() => redrawFns.forEach(f => { try { f(); } catch { } }), 180); });
 /* thanh lọc trên cùng: tỉnh, đơn vị, kỳ — đổi ở đây là đổi "đơn vị của tôi" */
 let filterKey = '';
 async function fillFilters(force) {
@@ -1210,7 +1408,7 @@ async function route() {
   const seq = ++routeSeq;
   let [name, ...args] = (location.hash.replace(/^#\/?/, '') || (S.cfg.introDone ? 'home' : 'intro')).split('/');
   if (!V[name]) name = 'home';
-  openSide(false);
+  openSide(false); openSheet(null); redrawFns = [];
   document.body.classList.toggle('isintro', name === 'intro');
   setTitle(TITLES[name] || ''); setSub(SUBS[name] || ''); setActs('');
   $('#backBtn').hidden = ROOTS.includes(name) || name === 'intro';
@@ -1252,8 +1450,18 @@ $('#fUnit').onchange = async e => {
   await onUnitChanged();
 };
 $('#menuBtn').onclick = () => openSide(true);
-$('#moreBtn').onclick = e => { e.preventDefault(); openSide(true); };
-$('#scrim').onclick = () => openSide(false);
+$('#moreBtn').onclick = e => { e.preventDefault(); openSheet('moreSheet'); };
+$('#filterBtn').onclick = () => openSheet('filters');
+$('#ctx').onclick = () => openSheet('filters');
+$('#filterDone').onclick = () => openSheet(null);
+$('#scrim').onclick = () => { openSide(false); openSheet(null); };
+document.addEventListener('click', e => { if (e.target.closest('[data-close-sheet]')) openSheet(null); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { openSide(false); openSheet(null); } });
+$('#collapseBtn').onclick = async () => { S.cfg.navMini = !S.cfg.navMini; setCollapsed(S.cfg.navMini); await saveCfg(); };
+$('#themeBtn').onclick = async () => {
+  const dark = S.cfg.theme ? S.cfg.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+  S.cfg.theme = dark ? 'light' : 'dark'; applyTheme(); await saveCfg(); toast(dark ? 'Đã chuyển giao diện sáng' : 'Đã chuyển giao diện tối');
+};
 window.addEventListener('hashchange', route);
 
 /* khởi động */
@@ -1263,5 +1471,5 @@ window.addEventListener('hashchange', route);
   const b = await store.get('bochi'); if (b) S.bochi = indexBochi(b);
   if (!PERIODS.some(p => p.id === S.cfg.period)) S.cfg.period = PERIODS[0].id;
   $('#periodSel').innerHTML = PERIODS.map(p => `<option value="${p.id}" ${p.id === S.cfg.period ? 'selected' : ''}>${p.label}</option>`).join('');
-  buildNav(); applyTheme(); updateDot(); route();
+  buildNav(); setCollapsed(!!S.cfg.navMini); applyTheme(); updateDot(); route();
 })();
