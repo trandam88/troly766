@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f4f99">
+<meta name="description" content="Theo dõi điểm, thứ hạng Bộ chỉ số phục vụ người dân, doanh nghiệp; mô phỏng và gợi ý cải thiện.">
+<title>Trợ lý Chỉ số 766</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <nav class="rail" id="nav">
+    <a class="brand" href="#/home" title="Trợ lý Chỉ số 766"><img src="icon.svg" alt="Trợ lý 766" width="46" height="46"></a>
+    <a href="#/home" data-nav="home"><span class="ic">⌂</span><span>Trang chủ</span></a>
+    <a href="#/tools" data-nav="tools"><span class="ic">✦</span><span>Công cụ</span></a>
+    <a href="#/rank" data-nav="rank"><span class="ic">▤</span><span>Xếp hạng</span></a>
+    <a href="#/inbox" data-nav="inbox"><span class="ic">🔔︎</span><span>Thông báo</span><b class="dot" id="inboxDot" hidden></b></a>
+    <a href="#/settings" data-nav="settings"><span class="ic">☺︎</span><span>Tài khoản</span></a>
+  </nav>
+  <div class="main">
+    <header class="top">
+      <button class="back" id="backBtn" hidden aria-label="Quay lại">←</button>
+      <img class="logo" src="icon.svg" alt="">
+      <h1 id="title">Trợ lý Chỉ số 766</h1>
+      <select id="periodSel" aria-label="Kỳ đánh giá"></select>
+    </header>
+    <main id="view"></main>
+  </div>
+</div>
+<div id="toast" hidden></div>
+<script src="app.js"></script>
+<script>
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>
