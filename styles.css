@@ -205,6 +205,25 @@ td.wrapcell.sm{min-width:110px;max-width:170px;font-size:12.5px;color:var(--mute
 .hm tr.meRow td.sc1,.hm tr.meRow td.sc2{background:var(--pri-2);font-weight:800;color:var(--pri)}
 .hm tr.meRow td.hmc{box-shadow:inset 0 2px 0 var(--pri),inset 0 -2px 0 var(--pri)}
 .hm td.sc2 a{color:inherit;text-decoration:none} .hm td.sc2 a:hover{text-decoration:underline}
+/* bảng màu & so sánh */
+.hmctl{padding:12px 14px}
+.ctlrow{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:10px}
+.ctl{display:flex;flex-direction:column;gap:3px}
+.ctl>span{font-size:10.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.ctl select{min-height:36px}
+.seg.mini button:disabled{opacity:.4;cursor:not-allowed}
+.du1{background:#e2f4e7} .du2{background:#bfe8cb} .du3{background:#93d8a8}
+.dd1{background:#fde6e4} .dd2{background:#f7c5c0} .dd3{background:#f0a097}
+.dz{background:#eef0f4}
+.legend i.du1,.legend i.du3,.legend i.dd1,.legend i.dd3,.legend i.dz{border:1px solid rgba(0,0,0,.06)}
+.hm2 td.hmc small{display:block;font-size:11px;color:#3e4a44;margin-top:2px;white-space:nowrap}
+.hm2 .u,.ucg .u{color:#11763f;font-weight:700} .hm2 .d,.ucg .d{color:#b4232a;font-weight:700} .hm2 .z{color:#7a8291}
+.hm2 td.sc1 small{display:block;font-size:11px;font-weight:700}
+.hm2 td.sc1 small.u{color:#11763f} .hm2 td.sc1 small.d{color:#b4232a} .hm2 td.sc1 small.z{color:var(--muted);font-weight:400}
+.hm2 td.tot b{font-size:16px}
+.star.sm{min-width:26px;min-height:26px;font-size:15px;padding:0;vertical-align:middle;margin-right:2px}
+.ucg.du1,.ucg.du2,.ucg.du3,.ucg.dd1,.ucg.dd2,.ucg.dd3,.ucg.dz{color:#14201a}
+.ucg.du1 .gn,.ucg.du2 .gn,.ucg.du3 .gn,.ucg.dd1 .gn,.ucg.dd2 .gn,.ucg.dd3 .gn,.ucg.dz .gn,.ucg[class*=" d"] .gr,.ucg[class*=" d"] small{color:#3e4a44}
 /* thẻ đơn vị (điện thoại) */
 .ucards{display:flex;flex-direction:column;gap:10px}
 .ucard{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:14px;box-shadow:var(--shadow)}
@@ -453,6 +472,9 @@ span.numlink{cursor:default}
   .qgrid{grid-template-columns:1fr} .qgrid .qcol:last-child{grid-column:auto}
   .qbig{font-size:40px}
   .qper{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px} .qper button{flex:none;min-height:40px}
+  .hmctl .seg{overflow-x:auto;flex-wrap:nowrap;max-width:100%;scrollbar-width:none} .hmctl .seg button{flex:none}
+  .ctlrow .ctl{flex:1 1 45%} .ctlrow .ctl select{width:100%}
+  .hmctl .legend{font-size:12px}
   .cbin{min-height:46px}
   .cblist{position:static;margin-top:6px;max-height:44vh;box-shadow:none}
   dialog#modal{width:100vw;max-width:100vw;max-height:100dvh;height:100dvh;border-radius:0;margin:0}
