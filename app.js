@@ -180,7 +180,7 @@ async function detectChanges(pid, scope, h) {
     try { new Notification('Trợ lý Chỉ số 766', { body: msgs.map(m => m.text).join('\n') }); } catch { }
   }
 }
-function updateDot() { const d = $('#inboxDot'); if (d) d.hidden = !S.inbox.some(x => !x.read); }
+function updateDot() { const on = S.inbox.some(x => !x.read); ['#inboxDot', '#inboxDot2'].forEach(s => { const d = $(s); if (d) d.hidden = !on; }); }
 async function rememberNames(list) { const n = await store.get('names') || {}; list.forEach(x => n[x.id] = x.name); await store.set('names', n); }
 
 /* ---------- dữ liệu chi tiết bochiso766 ---------- */
@@ -428,9 +428,13 @@ V.intro = (_, step = 0) => {
 V.home = async () => {
   if (!S.cfg.unitId) return `<div class="card tint"><h2>Chào bạn 👋</h2><div class="small">Chọn đơn vị của bạn để xem điểm, thứ hạng và việc nên làm. Có thể đổi lại trong Tài khoản.</div></div><div class="card"><h2>Đơn vị của bạn</h2><div id="picker"></div></div>`
     + `<div id="nat"></div>`;
-  return `<div id="meCard">${loading()}</div><div class="card"><div class="quick">
-      <a href="#/unit/me"><span>◔</span>Tổng quan</a><a href="#/sim"><span>⚖︎</span>Mô phỏng</a><a href="#/tthc"><span>☰</span>Thủ tục</a><a href="#/report"><span>⎙</span>Báo cáo PDF</a></div></div>
-    <div id="todo"></div><div id="trendHome"></div><div id="watch"></div><div id="groups"></div><div id="nat"></div>`;
+  return `<div class="dash">
+    <div class="c7" id="meCard">${loading()}</div>
+    <div class="c5" id="trendHome"></div>
+    <div class="c7" id="todo"></div>
+    <div class="c5" id="groups"></div>
+    <div class="c5" id="watch"></div>
+    <div class="c7" id="nat"></div></div>`;
 };
 V.home.after = async () => {
   if (!S.cfg.unitId) { unitPicker('#picker'); natCard($('#nat')); return; }
@@ -447,12 +451,14 @@ V.home.after = async () => {
     const below = peers.filter(x => x.score < me.score).sort((a, b) => b.score - a.score)[0];
     const avg = peers.reduce((a, x) => a + x.score, 0) / peers.length;
     $('#meCard').innerHTML = `<div class="card hero">
-      <div class="between"><div><b style="font-size:17px">${esc(me.name)}</b><div class="tiny muted">${isProv ? 'Tỉnh/thành' : me.kind === 'COMMUNE' ? 'Xã/phường' : 'Sở/ngành'} · ${esc(p.label)}</div></div><a class="btn ghost sm" href="#/unit/${me.id}">Chi tiết ›</a></div>
-      <div class="row" style="gap:36px;margin-top:10px"><div><div class="tiny muted">Tổng điểm</div><span class="big pri">${fmt(me.score)}</span> <span class="muted">/ 100</span></div>
-      <div><div class="tiny muted">Xếp hạng ${isProv ? 'cả nước' : 'trong tỉnh'}</div><span class="big">${me.rank}</span> <span class="muted">/ ${peers.length}</span></div></div>
-      <div class="small" style="margin-top:8px">So với hôm trước: ${deltaTxt(me, prev?.[me.id])}</div>
-      <div class="small muted" style="margin-top:4px">${above ? `Cần ${sign(above.score - me.score)} để lên hạng ${above.rank}` : 'Đang dẫn đầu'}${below ? ` · hơn hạng ${below.rank} là ${fmt(me.score - below.score)}` : ''} · trung bình ${fmt(avg)}</div>
-    </div>${srcLine(isProv ? P.at : U.at, isProv ? P.offline : U.offline)}`;
+      <div class="between"><div><b style="font-size:18px">${esc(me.name)}</b><div class="tiny muted">${isProv ? 'Tỉnh/thành' : me.kind === 'COMMUNE' ? 'Xã/phường' : 'Sở/ngành'} · ${esc(p.label)}</div></div><a class="btn ghost sm" href="#/unit/${me.id}">Tổng quan ›</a></div>
+      <div class="herostats"><div><div class="tiny muted">Tổng điểm</div><span class="big pri">${fmt(me.score)}</span><span class="muted"> /100</span></div>
+      <div><div class="tiny muted">Xếp hạng ${isProv ? 'cả nước' : 'trong tỉnh'}</div><span class="big">${me.rank}</span><span class="muted"> /${peers.length}</span></div>
+      <div><div class="tiny muted">Trung bình cùng cấp</div><span class="big">${fmt(avg)}</span></div></div>
+      <div class="small" style="margin-top:10px">So với hôm trước: ${deltaTxt(me, prev?.[me.id])}</div>
+      <div class="small muted" style="margin-top:4px">${above ? `Cần ${sign(above.score - me.score)} điểm để lên hạng ${above.rank}` : 'Đang dẫn đầu'}${below ? ` · hơn hạng ${below.rank} là ${fmt(me.score - below.score)}` : ''}</div>
+      <div class="tiny muted" style="margin-top:10px">${(isProv ? P.offline : U.offline) ? 'Ngoại tuyến · ' : ''}Số liệu lúc ${new Date(isProv ? P.at : U.at).toLocaleString('vi-VN')} · Nguồn: Cổng DVCQG</div>
+    </div>`;
     const hs = S.bochi && histOf(me.id);
     if (hs && hs.days.length > 1) {
       const D = hs.days.slice(-30);
@@ -480,7 +486,8 @@ function todoCard(el, p, me, peers) {
       best = `<h2>⚑ Việc nên làm để lên hạng ${nr}</h2>${items}<div class="tiny muted" style="margin:4px 0 8px">Dự kiến ${fmt(ns)} điểm (${sign(ns - det.total)}), hạng ${nr}/${bp.length}. Ước tính theo công thức điểm của Cổng DVCQG.</div><a class="btn sm" href="#/sim">⚖︎ Mở trong mô phỏng</a><hr style="border:0;border-top:1px solid var(--line);margin:12px 0">`;
     }
   }
-  el.innerHTML = `<div class="card tint">${best}<div class="between"><b class="small">Chỉ tiêu mất nhiều điểm nhất</b><a class="small" href="#/suggest">Xem tất cả (${sg.length})</a></div>
+  const stale = Math.abs(det.total - me.score) > 0.009 ? `<div class="small warn" style="margin-bottom:10px">⚠ Dữ liệu chi tiết (bochiso766, đồng bộ ${new Date(S.bochi.at).toLocaleDateString('vi-VN')}) là ${fmt(det.total)} điểm, Cổng hiện là ${fmt(me.score)}. <a href="#/sync">Đồng bộ lại</a> để gợi ý chính xác.</div>` : '';
+  el.innerHTML = `<div class="card tint">${stale}${best}<div class="between"><b class="small">Chỉ tiêu mất nhiều điểm nhất</b><a class="small" href="#/suggest">Xem tất cả (${sg.length})</a></div>
     ${sg.slice(0, 3).map(sugRow).join('') || '<div class="small muted">Không mất điểm chỉ tiêu nào 🎉</div>'}</div>`;
 }
 function sugRow(m) {
@@ -703,9 +710,10 @@ V.unit.after = async (args) => {
     const ratio = det.max ? det.total / det.max * 100 : 0; const [lb, col] = rating(ratio);
     const on = S.cfg.watch.includes(id);
     const dl = v => v == null ? '' : `<span class="${v > 0.004 ? 'good' : v < -0.004 ? 'bad' : 'muted'}">${sign(v) || '+0'} đ</span>`;
-    el.innerHTML = `<div class="between" style="margin-bottom:10px"><div><div class="uname">${esc(name)}</div><div class="small muted">${esc(p.label)} · ${level === 'COMMUNE' ? 'Xã/phường' : 'Sở/ngành'} · ${esc(S.bochi.province?.name || '')}</div></div>
-        <button class="star ${on ? 'on' : ''}" data-watch="${id}" title="Theo dõi">${on ? '★' : '☆'}</button></div>
-      <div class="ov">
+    setTitle(name);
+    setSub(`${esc(p.label)} · ${level === 'COMMUNE' ? 'Xã/phường' : 'Sở/ngành'} · ${esc(S.bochi.province?.name || '')}`);
+    setActs(`<div class="seg mini tabs"><button class="on">Tổng quan</button><button data-go="#/group/${id}/${det.groups[0].g}">Chi tiết điểm số</button></div><button class="star ${on ? 'on' : ''}" data-watch="${id}" title="Theo dõi">${on ? '★' : '☆'}</button>`);
+    el.innerHTML = `<div class="ov">
         <div class="card ovmain"><div class="between"><h2>Điểm tổng hợp 766</h2><span class="tag" style="background:${col}22;color:${col}">${lb}</span></div>
           ${gauge(det.total, det.max)}
           <div class="tiny muted" style="text-align:center">Yếu &lt;50 · Trung bình 50–70 · Khá 70–80 · Tốt 80–90 · Xuất sắc ≥90 (% điểm tối đa)</div>
@@ -757,7 +765,8 @@ V.group.after = async (args) => {
   const [id, g] = args; const p = curPeriod(), el = $('#gd');
   const det = unitDetail(p.id, id); if (!det) { el.innerHTML = S.bochi ? bochiPeriodNote(p.id) || '<div class="card">Không có dữ liệu.</div>' : needBochi(); return; }
   const grp = det.groups.find(x => x.g === g) || det.groups[0]; const level = levelOf(id); const m = gm(grp.g);
-  const name = S.bochi.unitIndex[id]?.[1] || ''; setTitle(m.s);
+  const name = S.bochi.unitIndex[id]?.[1] || ''; setTitle(name); setSub(`${esc(p.label)} · chi tiết nhóm <b>${esc(m.s)}</b>`);
+  setActs(`<div class="seg mini tabs"><button data-go="#/unit/${id}">Tổng quan</button><button class="on">Chi tiết điểm số</button></div>`);
   const cg = cohortGroup(p.id, level, grp.g); const meG = cg.find(x => x.id === id); const led = ledgerFor(id);
   const hs = histOf(id);
   el.innerHTML = `<div class="strip">${[['total', 'Tổng', det.total, det.max, '#3d5a8c'], ...det.groups.map(x => [x.g, gm(x.g).s.split(',')[0], x.s, x.mx, gm(x.g).c])].map(([k, l, v, mx, c]) => `<a class="pill ${k === grp.g ? 'on' : ''}" href="${k === 'total' ? `#/unit/${id}` : `#/group/${id}/${k}`}" style="--c:${c}"><span class="tiny">${esc(l)}</span><b>${fmt(v)}</b><span class="tiny muted">/${fmt(mx)}</span></a>`).join('')}</div>
@@ -765,7 +774,7 @@ V.group.after = async (args) => {
       <div style="text-align:right"><div class="big" style="color:${m.c}">${fmt(grp.s)} <span class="muted small">/ ${fmt(grp.mx)}</span></div><div class="small muted">Hạng ${meG?.rank ?? '–'}/${cg.length}</div></div></div>
       <div class="seg mini" style="margin-top:10px;max-width:360px">${[['now', 'Chi tiết hiện tại'], ['hist', 'Biến động theo ngày']].map(([k, l]) => `<button class="${UI.gtab === k ? 'on' : ''}" data-gtab="${k}">${l}</button>`).join('')}</div></div>
     <div class="gwrap"><div id="gmain"></div>
-      <div class="card side"><div class="between"><h2>So với đơn vị cùng cấp</h2><button class="btn ghost sm" id="gX">⤓ Excel</button></div><div class="tiny muted" style="margin-bottom:6px">${level === 'COMMUNE' ? 'Xã, phường' : 'Sở, ngành'} · xếp theo điểm nhóm</div>
+      <div class="card sidepanel"><div class="between"><h2>So với đơn vị cùng cấp</h2><button class="btn ghost sm" id="gX">⤓ Excel</button></div><div class="tiny muted" style="margin-bottom:6px">${level === 'COMMUNE' ? 'Xã, phường' : 'Sở, ngành'} · xếp theo điểm nhóm</div>
         <div class="scroll" id="gpeers" style="max-height:520px"><table><tr><th>#</th><th class="l">Đơn vị</th><th>Điểm</th></tr>${cg.map(x => `<tr ${x.id === id ? 'class="meRow" id="meRow"' : ''} data-go="#/group/${x.id}/${grp.g}" style="cursor:pointer"><td>${x.rank}</td><td class="l">${esc(shortName(x.name))}</td><td><b>${fmt(x.score)}</b></td></tr>`).join('')}</table></div></div></div>`;
   const drawMain = () => {
     const box = $('#gmain');
@@ -1144,18 +1153,69 @@ function applyTheme() { if (S.cfg.theme) document.documentElement.dataset.theme 
 
 /* ================= ĐIỀU HƯỚNG ================= */
 const TITLES = { home: 'Trang chủ', tools: 'Công cụ', rank: 'Xếp hạng', unit: 'Tổng quan', group: 'Nhóm chỉ tiêu', tthc: 'Phân tích theo thủ tục', sim: 'Mô phỏng kịch bản', suggest: 'Gợi ý cải thiện', compare: 'So sánh đơn vị', heatmap: 'Bảng màu nhóm chỉ số', provreport: 'Báo cáo hạng các tỉnh', changes: 'Bảng biến động', report: 'Báo cáo đơn vị', goals: 'Mục tiêu, việc cần làm', inbox: 'Thông báo', sync: 'Đồng bộ bochiso766', settings: 'Tài khoản', intro: 'Giới thiệu' };
-const ROOTS = ['home', 'tools', 'rank', 'inbox', 'settings'];
+const ROOTS = ['home', 'tools', 'rank', 'inbox', 'settings', 'unit', 'tthc', 'sim', 'suggest', 'compare', 'heatmap', 'provreport', 'changes', 'report', 'goals', 'sync'];
+const SUBS = {
+  home: 'Điểm, thứ hạng và việc nên làm của đơn vị bạn', rank: 'Tỉnh/thành, xã/phường, sở/ngành theo tổng điểm hoặc từng nhóm chỉ số',
+  tthc: 'Thủ tục nào làm mất điểm của đơn vị', sim: 'Điểm, hạng dự kiến khi thêm hồ sơ theo từng chỉ tiêu', suggest: 'Chỉ tiêu mất điểm và số hồ sơ cần thêm',
+  compare: 'Đặt 2–10 đơn vị cạnh nhau theo từng nhóm chỉ số', heatmap: 'Cả tỉnh trên một bảng, kèm hạng trong từng nhóm', provreport: 'Thứ hạng 34 tỉnh/thành qua từng tháng',
+  changes: 'Điểm, hạng của đơn vị bạn và đơn vị theo dõi qua từng ngày', report: 'In hoặc lưu PDF cho cuộc họp, xuất Excel đầy đủ', goals: 'Đặt mục tiêu kỳ và theo dõi việc cần làm',
+  inbox: 'Đổi điểm, đổi hạng của đơn vị bạn theo dõi', sync: 'Đăng nhập bochiso766.com bằng Gmail để lấy chi tiết chỉ tiêu', settings: 'Đơn vị của bạn, giao diện, dữ liệu trên máy', tools: 'Tất cả công cụ phân tích và báo cáo',
+};
+const NAV = [
+  ['Tổng quan', [['home', '⌂', 'Trang chủ'], ['unit/me', '◔', 'Tổng quan đơn vị', 'unit group'], ['changes', '☷', 'Biến động theo ngày']]],
+  ['Xếp hạng', [['rank', '🏆', 'Bảng xếp hạng'], ['heatmap', '▦', 'Bảng màu nhóm chỉ số'], ['provreport', '▤', 'Hạng các tỉnh theo tháng']]],
+  ['Phân tích', [['tthc', '☰', 'Phân tích theo thủ tục'], ['sim', '⚖︎', 'Mô phỏng kịch bản'], ['suggest', '💡︎', 'Gợi ý cải thiện'], ['compare', '⇄', 'So sánh đơn vị']]],
+  ['Báo cáo', [['report', '⎙', 'Báo cáo đơn vị'], ['goals', '◎', 'Mục tiêu, việc cần làm'], ['inbox', '🔔︎', 'Thông báo']]],
+  ['Hệ thống', [['sync', '⟳', 'Đồng bộ bochiso766'], ['settings', '⚙︎', 'Tài khoản, cài đặt']]],
+];
+function buildNav() {
+  $('#nav').innerHTML = NAV.map(([sec, items]) => `<div class="navsec">${sec}</div>` + items.map(([h, i, l, also]) =>
+    `<a href="#/${h}" data-nav="${h.split('/')[0]}" ${also ? `data-also="${also}"` : ''}><span class="ic">${i}</span><span class="lb">${l}</span>${h === 'inbox' ? '<b class="dot" id="inboxDot" hidden></b>' : ''}</a>`).join('')).join('');
+}
+function sideFoot() {
+  const b = S.bochi;
+  $('#sideFoot').innerHTML = `<div class="sidecard"><div class="tiny muted">Đơn vị của tôi</div><b class="small">${esc(S.cfg.unitName || 'Chưa chọn')}</b><div class="tiny muted">${esc(shortName(S.cfg.provinceName || ''))}</div></div>
+    <div class="sidecard ${b ? '' : 'warnbox'}"><div class="tiny muted">Dữ liệu bochiso766</div>${b ? `<b class="small">${esc(shortName(b.province?.name || ''))}</b><div class="tiny muted">Đồng bộ ${new Date(b.at).toLocaleString('vi-VN', { dateStyle: 'short', timeStyle: 'short' })}</div>` : '<b class="small">Chưa đồng bộ</b>'}
+    <a class="btn sm" href="#/sync" style="margin-top:6px;width:100%;justify-content:center">⟳ Đồng bộ</a></div>`;
+}
 function setTitle(t) { $('#title').textContent = t; }
+function setSub(h) { $('#subtitle').innerHTML = h; }
+function setActs(h) { $('#headActs').innerHTML = h; }
+const openSide = on => document.body.classList.toggle('sideopen', on);
+/* thanh lọc trên cùng: tỉnh, đơn vị, kỳ — đổi ở đây là đổi "đơn vị của tôi" */
+let filterKey = '';
+async function fillFilters(force) {
+  const key = S.cfg.provinceId + '|' + S.cfg.unitId + '|' + S.cfg.period;
+  if (!force && key === filterKey) return; filterKey = key;
+  try {
+    const P = await getProvinces(PERIODS[0]);
+    $('#fProv').innerHTML = (S.cfg.provinceId ? '' : '<option value="">— Chọn tỉnh/thành —</option>') + P.list.slice().sort((a, b) => a.name.localeCompare(b.name, 'vi')).map(x => `<option value="${x.id}" ${x.id === S.cfg.provinceId ? 'selected' : ''}>${esc(shortName(x.name))}</option>`).join('');
+    if (!S.cfg.provinceId) { $('#fUnit').innerHTML = '<option value="">— Chọn tỉnh trước —</option>'; return; }
+    const U = await getUnits(S.cfg.provinceId, PERIODS[0]);
+    const opt = x => `<option value="${x.id}" ${x.id === S.cfg.unitId ? 'selected' : ''}>${esc(shortName(x.name))}</option>`;
+    const by = (a, b) => a.name.localeCompare(b.name, 'vi');
+    $('#fUnit').innerHTML = (S.cfg.unitId ? '' : '<option value="">— Chọn đơn vị —</option>') + `<option value="${S.cfg.provinceId}" ${S.cfg.unitId === S.cfg.provinceId ? 'selected' : ''}>Cấp tỉnh (toàn tỉnh)</option><optgroup label="Xã, phường">${U.commune.slice().sort(by).map(opt).join('')}</optgroup><optgroup label="Sở, ngành">${U.agency.slice().sort(by).map(opt).join('')}</optgroup>`;
+  } catch { filterKey = ''; }
+}
+async function onUnitChanged() {
+  await saveCfg(); sideFoot(); fillFilters(true);
+  const [name, ...args] = location.hash.replace(/^#\/?/, '').split('/');
+  if (name === 'unit') location.hash = '#/unit/me';
+  else if (name === 'group') location.hash = `#/group/${S.cfg.unitId}/${args[1] || ''}`;
+  else if (['sim', 'suggest', 'report', 'tthc'].includes(name) && args[0]) location.hash = '#/' + name;
+  else route();
+}
 let routeSeq = 0;
 async function route() {
   const seq = ++routeSeq;
   let [name, ...args] = (location.hash.replace(/^#\/?/, '') || (S.cfg.introDone ? 'home' : 'intro')).split('/');
   if (!V[name]) name = 'home';
-  setTitle(TITLES[name] || '');
+  openSide(false);
+  document.body.classList.toggle('isintro', name === 'intro');
+  setTitle(TITLES[name] || ''); setSub(SUBS[name] || ''); setActs('');
   $('#backBtn').hidden = ROOTS.includes(name) || name === 'intro';
-  $('#nav').style.display = name === 'intro' ? 'none' : '';
-  $('.top').style.display = name === 'intro' ? 'none' : '';
-  $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.nav === name || (name === 'unit' && a.dataset.nav === 'rank')));
+  $$('[data-nav]').forEach(a => a.classList.toggle('on', a.dataset.nav === name || (a.dataset.also || '').split(' ').includes(name)));
+  if (name !== 'intro') { sideFoot(); fillFilters(); }
   const html = name === 'intro' ? V.intro(args, +(args[0] || 0)) : await V[name](args);
   if (seq !== routeSeq) return;
   $('#view').innerHTML = html; window.scrollTo(0, 0);
@@ -1173,13 +1233,27 @@ document.addEventListener('click', async e => {
   }
   const t = e.target.closest('[data-addtodo]'); if (t) return addTodo(t.dataset.addtodo);
   const sm = e.target.closest('[data-setme]');
-  if (sm) { S.cfg.unitId = sm.dataset.setme; S.cfg.provinceId = sm.dataset.pid || S.cfg.provinceId; const n = await store.get('names') || {}; S.cfg.unitName = shortName(n[S.cfg.unitId] || ''); await saveCfg(); toast('Đã đặt làm đơn vị của bạn'); return; }
+  if (sm) { S.cfg.unitId = sm.dataset.setme; S.cfg.provinceId = sm.dataset.pid || S.cfg.provinceId; const n = await store.get('names') || {}; S.cfg.unitName = shortName(n[S.cfg.unitId] || ''); await saveCfg(); sideFoot(); fillFilters(true); toast('Đã đặt làm đơn vị của bạn'); return; }
   const th = e.target.closest('[data-theme]'); if (th) { S.cfg.theme = th.dataset.theme; await saveCfg(); applyTheme(); route(); return; }
   const a = e.target.closest('[data-act="introDone"]'); if (a) { S.cfg.introDone = true; await saveCfg(); }
   const g = e.target.closest('[data-go]'); if (g && !e.target.closest('a,button:not([data-go]),input,select')) { location.hash = g.dataset.go; }
 });
 $('#backBtn').onclick = () => history.length > 1 ? history.back() : (location.hash = '#/home');
 $('#periodSel').onchange = async e => { S.cfg.period = e.target.value; await saveCfg(); route(); };
+$('#fProv').onchange = async e => {
+  const id = e.target.value; if (!id) return;
+  S.cfg.provinceId = id; S.cfg.provinceName = e.target.selectedOptions[0].textContent;
+  S.cfg.unitId = id; S.cfg.unitName = 'Cấp tỉnh: ' + S.cfg.provinceName; // chọn đơn vị cụ thể ở ô bên cạnh
+  await onUnitChanged();
+};
+$('#fUnit').onchange = async e => {
+  const id = e.target.value; if (!id) return;
+  S.cfg.unitId = id; S.cfg.unitName = id === S.cfg.provinceId ? 'Cấp tỉnh: ' + S.cfg.provinceName : e.target.selectedOptions[0].textContent;
+  await onUnitChanged();
+};
+$('#menuBtn').onclick = () => openSide(true);
+$('#moreBtn').onclick = e => { e.preventDefault(); openSide(true); };
+$('#scrim').onclick = () => openSide(false);
 window.addEventListener('hashchange', route);
 
 /* khởi động */
@@ -1189,5 +1263,5 @@ window.addEventListener('hashchange', route);
   const b = await store.get('bochi'); if (b) S.bochi = indexBochi(b);
   if (!PERIODS.some(p => p.id === S.cfg.period)) S.cfg.period = PERIODS[0].id;
   $('#periodSel').innerHTML = PERIODS.map(p => `<option value="${p.id}" ${p.id === S.cfg.period ? 'selected' : ''}>${p.label}</option>`).join('');
-  applyTheme(); updateDot(); route();
+  buildNav(); applyTheme(); updateDot(); route();
 })();

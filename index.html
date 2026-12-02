@@ -15,23 +15,43 @@
 </head>
 <body>
 <div id="app">
-  <nav class="rail" id="nav">
-    <a class="brand" href="#/home" title="Trợ lý Chỉ số 766"><img src="icon.svg" alt="Trợ lý 766" width="46" height="46"></a>
-    <a href="#/home" data-nav="home"><span class="ic">⌂</span><span>Trang chủ</span></a>
-    <a href="#/tools" data-nav="tools"><span class="ic">✦</span><span>Công cụ</span></a>
-    <a href="#/rank" data-nav="rank"><span class="ic">▤</span><span>Xếp hạng</span></a>
-    <a href="#/inbox" data-nav="inbox"><span class="ic">🔔︎</span><span>Thông báo</span><b class="dot" id="inboxDot" hidden></b></a>
-    <a href="#/settings" data-nav="settings"><span class="ic">☺︎</span><span>Tài khoản</span></a>
-  </nav>
+  <aside class="side" id="side" aria-label="Điều hướng">
+    <a class="brandrow" href="#/home">
+      <img src="icon.svg" alt="" width="40" height="40">
+      <span><b>Trợ lý Chỉ số 766</b><small>Phục vụ cơ quan hành chính</small></span>
+    </a>
+    <nav id="nav"></nav>
+    <div class="sidefoot" id="sideFoot"></div>
+  </aside>
+  <div class="scrim" id="scrim"></div>
   <div class="main">
     <header class="top">
-      <button class="back" id="backBtn" hidden aria-label="Quay lại">←</button>
-      <img class="logo" src="icon.svg" alt="">
-      <h1 id="title">Trợ lý Chỉ số 766</h1>
-      <select id="periodSel" aria-label="Kỳ đánh giá"></select>
+      <button class="iconbtn menu" id="menuBtn" aria-label="Mở menu">☰</button>
+      <button class="iconbtn back" id="backBtn" hidden aria-label="Quay lại">←</button>
+      <div class="filters">
+        <label class="f"><span>Tỉnh/thành phố</span><select id="fProv"><option>Đang tải…</option></select></label>
+        <label class="f wide"><span>Cơ quan, đơn vị</span><select id="fUnit"><option>—</option></select></label>
+        <label class="f"><span>Kỳ đánh giá</span><select id="periodSel" aria-label="Kỳ đánh giá"></select></label>
+      </div>
+      <div class="topacts">
+        <a class="btn ghost sm" href="#/sync" id="syncBtn">⟳ Đồng bộ</a>
+        <a class="btn sm" href="#/rank">🏆 Bảng xếp hạng</a>
+      </div>
     </header>
+    <div class="pagehead">
+      <div><h1 id="title">Trợ lý Chỉ số 766</h1><div class="sub" id="subtitle"></div></div>
+      <div id="headActs"></div>
+    </div>
     <main id="view"></main>
+    <footer class="foot">Trợ lý Chỉ số 766 · số liệu công khai từ Cổng Dịch vụ công quốc gia, chi tiết chỉ tiêu từ bochiso766.com theo tài khoản của bạn · chỉ mang tính tham khảo</footer>
   </div>
+  <nav class="bottomnav" id="bottomNav">
+    <a href="#/home" data-nav="home"><span>⌂</span>Trang chủ</a>
+    <a href="#/unit/me" data-nav="unit"><span>◔</span>Tổng quan</a>
+    <a href="#/rank" data-nav="rank"><span>🏆</span>Xếp hạng</a>
+    <a href="#/inbox" data-nav="inbox"><span>🔔︎</span>Thông báo<b class="dot" id="inboxDot2" hidden></b></a>
+    <a href="#" id="moreBtn"><span>☰</span>Menu</a>
+  </nav>
 </div>
 <div id="toast" hidden></div>
 <script src="app.js"></script>
