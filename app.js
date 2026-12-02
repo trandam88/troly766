@@ -276,7 +276,19 @@ function rankWith(peers, id, score) {
 async function bochiBookmarklet() {
   if (!/(^|\.)bochiso766\.com$/.test(location.hostname)) { alert('Hãy bấm nút này khi đang mở trang bochiso766.com (đã đăng nhập).'); return; }
   const say = m => { let b = document.getElementById('tl766-msg'); if (!b) { b = document.createElement('div'); b.id = 'tl766-msg'; b.style.cssText = 'position:fixed;z-index:2147483647;top:16px;right:16px;background:#183a6b;color:#fff;padding:12px 16px;border-radius:12px;font:14px system-ui;box-shadow:0 6px 24px rgba(0,0,0,.3)'; document.body.appendChild(b); } b.textContent = m; };
-  const get = async u => { const r = await fetch(u, { credentials: 'include' }); if (r.status === 401 || r.status === 403) throw new Error('AUTH'); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+  /* gọi lại khi máy chủ bận/quá giờ (lần đầu máy chủ phải tính số liệu, có thể mất 10–30 giây) */
+  const get = async (u, tries = 4) => {
+    for (let i = 0; i < tries; i++) {
+      try {
+        const r = await fetch(u, { credentials: 'include' });
+        if (r.status === 401 || r.status === 403) throw new Error('AUTH');
+        if (r.ok) return r.json();
+        if (![408, 425, 429, 500, 502, 503, 504].includes(r.status)) throw new Error('HTTP ' + r.status);
+        if (i === tries - 1) throw new Error('HTTP ' + r.status);
+      } catch (e) { if (e.message === 'AUTH' || /^HTTP 4(0[0-7]|1\d|2[0-4])/.test(e.message) || i === tries - 1) throw e; }
+      await new Promise(r => setTimeout(r, 2000 * (i + 1)));
+    }
+  };
   try {
     say('Trợ lý 766: đang lấy bảng điểm…');
     const d = await get('/api/v1/dashboard?fast=true'); const names = {};
@@ -286,10 +298,13 @@ async function bochiBookmarklet() {
       const s = d.snapshots[k]; if (!s || !s.datasets || !/:all$/.test(k)) continue;
       snaps[k.replace(/:all$/, '')] = { agg: s.provinceAggregatedScore, groups: s.datasets.map(g => ({ g: g.group, label: g.label, root: g.root ? node(g.root) : null, rows: (g.children || []).map(node) })) };
     }
-    /* đơn vị của người dùng: hỏi cửa sổ app (nếu còn liên kết) hoặc đọc từ #tl766=… */
+    /* đơn vị của người dùng + danh sách đơn vị cần lấy chi tiết:
+       hỏi cửa sổ app (nếu còn liên kết), hoặc đọc từ #tl766=<đơn vị>&d=<id,id…>, hoặc đơn vị đang chọn trên trang */
     const op = window.opener && !window.opener.closed ? window.opener : null;
     let unit = (location.hash.match(/tl766=([\w-]+)/) || [])[1] || null;
-    if (!unit && op) unit = await new Promise(res => { const h = e => { if (e.data && e.data.type === 'tl766-unit') { removeEventListener('message', h); res(e.data.unitId || null); } }; addEventListener('message', h); op.postMessage({ type: 'tl766-hello' }, '*'); setTimeout(() => res(null), 1500); });
+    let extra = ((location.hash.match(/[&#]d=([\w,-]+)/) || [])[1] || '').split(',').filter(Boolean);
+    let have = {}; const today = new Date().toLocaleDateString('sv-SE');
+    if (op) { const r = await new Promise(res => { const h = e => { if (e.data && e.data.type === 'tl766-unit') { removeEventListener('message', h); res(e.data); } }; addEventListener('message', h); op.postMessage({ type: 'tl766-hello' }, '*'); setTimeout(() => res(null), 1500); }); if (r) { unit = r.unitId || unit; if (r.detail && r.detail.length) extra = r.detail; if (r.haveDay === today && r.have) have = r.have; } }
     const root = d.province && d.province.id;
     const yp = (d.periods || []).find(p => p.type === 'year'); const year = yp ? yp.year : new Date().getFullYear();
     const lv = {}; (d.units || []).forEach(u => lv[u.departmentId] = u.departmentLevel);
@@ -308,20 +323,68 @@ async function bochiBookmarklet() {
         hist[L] = { ids: I, groups: G, days: (h.days || []).map(x => [x.reportDate, I.map(i => { const p = x.peerScores && x.peerScores[i]; if (p) return [p.totalScore, p.rank].concat(G.map(g => p.groups ? p.groups[g] : null)); if (i === uid) return [x.totalScore, x.rank].concat(G.map(g => x.groups && x.groups[g] ? x.groups[g].score : null)); return null; })]) };
       } catch (e) { if (e.message === 'AUTH') throw e; }
     }
-    /* phân tích theo thủ tục: chỉ cho đơn vị của người dùng */
-    let ledger = null;
-    if (unit && root && lv[unit] && lv[unit] !== 'PROVINCE_TOTAL') {
-      say('Trợ lý 766: đang lấy số liệu theo thủ tục…');
-      try {
-        const f = await get('/api/v1/formality-ledger?root_department_id=' + root + '&unit_id=' + unit + '&period_type=year&year=' + year);
-        if (f && f.rows) ledger = { unit, date: f.date, rows: f.rows.map(r => [r.code, r.name, r.field, r.metrics, (r.onlineComponents || []).reduce((o, c) => (o[c.code] = [c.numerator, c.denominator], o), {})]) };
-      } catch (e) { if (e.message === 'AUTH') throw e; }
+    /* đơn vị đứng thứ 1 ở từng nhóm và từng chỉ tiêu (kỳ năm), trong cùng cấp với các đơn vị được chọn */
+    const ok = id => lv[id] && lv[id] !== 'PROVINCE_TOTAL';
+    const chosen = [...new Set([unit, ...extra].filter(ok))];
+    const ys = d.snapshots['year-' + year + ':all']; const leaders = [];
+    if (ys && ys.datasets) {
+      for (const L of [...new Set(chosen.map(id => lv[id]))]) {
+        const tot = {}; ys.datasets.forEach(g => (g.children || []).forEach(c => { if (lv[c.departmentId] === L) tot[c.departmentId] = (tot[c.departmentId] || 0) + (c.apiScore || 0); }));
+        for (const g of ys.datasets) {
+          const C = (g.children || []).filter(c => lv[c.departmentId] === L && c.apiScore != null);
+          if (C.length) { const b = C.slice().sort((a, c) => (c.apiScore - a.apiScore) || (tot[c.departmentId] - tot[a.departmentId]))[0]; leaders.push({ k: 'g', key: g.group, level: L, unit: b.departmentId, score: b.apiScore }); }
+          const codes = [...new Set(C.flatMap(c => (c.metrics || []).map(m => m.code)))];
+          for (const code of codes) {
+            const M = C.map(c => ({ id: c.departmentId, m: (c.metrics || []).find(m => m.code === code) })).filter(x => x.m && x.m.apiScore != null && !(x.m.extras && x.m.extras.applicable === false));
+            if (!M.length) continue;
+            const b = M.sort((a, c) => (c.m.apiScore - a.m.apiScore) || ((c.m.ratio || 0) - (a.m.ratio || 0)) || (tot[c.id] - tot[a.id]))[0];
+            leaders.push({ k: 'm', key: code, group: g.group, level: L, unit: b.id, score: b.m.apiScore, ratio: b.m.ratio });
+          }
+        }
+      }
     }
-    const out = { v: 2, kind: 'bcs766', at: new Date().toISOString(), year, province: d.province, periods: d.periods, groupOrder: d.groupOrder, groupLabels: d.groupLabels, names, units: (d.units || []).map(u => [u.departmentId, u.departmentName, u.departmentLevel]), snaps, hist, ledger };
+    const targets = [...new Set([...chosen, ...leaders.map(x => x.unit)])];
+    /* chi tiết theo thủ tục: mọi kỳ cho từng đơn vị đích; 3 bảng phụ (DVC trực tuyến, phí/lệ phí, dữ liệu dân cư) cho kỳ năm */
+    const dict = {}; const details = {}; const KEYS = ['received', 'onTime', 'overdue', 'online', 'digitized', 'electronic', 'financial', 'paid', 'population', 'reused', 'shared', 'synced', 'avgDays'];
+    const nm = r => { if (r.code && !dict[r.code]) dict[r.code] = [r.name, r.field]; return r.code; };
+    const P = (d.periods || []).filter(p => p.type && p.year);
+    const jobs = []; let fail = 0, skipped = 0;
+    for (const id of targets) {
+      details[id] = { per: {} };
+      for (const p of P) {
+        const hv = have[id] || [];
+        if (hv.includes(p.id) && (p.type !== 'year' || hv.includes('_y'))) { skipped++; continue; } /* đã có trong lần đồng bộ trước cùng ngày */
+        jobs.push(async () => {
+        const q = 'root_department_id=' + root + '&unit_id=' + id + '&period_type=' + p.type + '&year=' + p.year + (p.value != null ? '&period_value=' + p.value : '');
+        const f = await get('/api/v1/formality-ledger?' + q).catch(e => { if (e.message === 'AUTH') throw e; fail++; return null; });
+        if (!f || !f.rows) return;
+        details[id].per[p.id] = { date: f.date, rows: f.rows.map(r => { const m = {}; KEYS.forEach(k => { const v = r.metrics && r.metrics[k]; if (v && (v[0] != null || v[1] != null)) m[k] = v; }); return [nm(r), m, (r.onlineComponents || []).reduce((o, c) => (o[c.code] = [c.numerator, c.denominator], o), {})]; }) };
+        if (p.type === 'year') {
+          const qd = q + '&report_date=' + f.date;
+          const sub = u => get(u).catch(e => { if (e.message === 'AUTH') throw e; fail++; return null; });
+          const os = await sub('/api/v1/formality-ledger/online-services?' + qd + '&indicator=3.2');
+          const fee = await sub('/api/v1/formality-ledger/fee-procedures?' + qd + '&indicator=3.5');
+          const pop = await sub('/api/v1/formality-ledger/population-procedures?' + qd);
+          if (os && os.rows) details[id].os = { summary: os.summary, rows: os.rows.map(r => [nm(r), r.services, r.withOnline, r.withoutOnline, r.online, r.received, r.group, r.status]) };
+          if (fee && fee.rows) details[id].fee = { summary: fee.summary, rows: fee.rows.filter(r => r.status !== 'no-dossiers').map(r => [nm(r), r.received, r.financial, r.paid, r.status]) };
+          if (pop && pop.rows) details[id].pop = { summary: pop.summary, catalog: pop.catalogSummary, rows: pop.rows.map(r => [nm(r), r.received, r.used, r.remaining, r.status]) };
+        }
+        });
+      }
+    }
+    /* chạy chậm, tối đa 2 lượt cùng lúc, để không gây quá tải máy chủ bochiso766 */
+    let done = 0; const total = jobs.length; const queue = jobs.slice();
+    const worker = async () => { while (queue.length) { const j = queue.shift(); await j(); done++; say(`Trợ lý 766: đang lấy chi tiết ${targets.length} đơn vị… ${done}/${total}${fail ? ' · lỗi ' + fail : ''} (giữ tab này mở, ở phía trước)`); await new Promise(r => setTimeout(r, 200)); } };
+    await Promise.all([worker(), worker()]);
+    /* tương thích bản cũ: bảng thủ tục kỳ năm của đơn vị chính */
+    const yd = unit && details[unit] && details[unit].per['year-' + year];
+    const ledger = yd ? { unit, date: yd.date, rows: yd.rows.map(([c, m, oc]) => [c, (dict[c] || [])[0], (dict[c] || [])[1], m, oc]) } : null;
+    const out = { v: 3, kind: 'bcs766', at: new Date().toISOString(), year, province: d.province, periods: d.periods, groupOrder: d.groupOrder, groupLabels: d.groupLabels, names, units: (d.units || []).map(u => [u.departmentId, u.departmentName, u.departmentLevel]), snaps, hist, ledger, unit, chosen, leaders, details, dict, fail, skipped };
+    const tail = fail ? `\nCòn ${fail} phần chưa lấy được (máy chủ bận). Bấm dấu trang lần nữa để lấy tiếp phần còn thiếu.` : '';
     if (op) {
       op.postMessage({ type: 'tl766-sync', data: out }, '*');
-      say('Trợ lý 766: đã gửi dữ liệu. Có thể đóng tab này.');
-      alert('Đã gửi dữ liệu sang Trợ lý Chỉ số 766. Bạn có thể đóng tab này.');
+      say('Trợ lý 766: đã gửi dữ liệu.' + (fail ? ` Thiếu ${fail} phần — bấm lại để lấy tiếp.` : ' Có thể đóng tab này.'));
+      alert('Đã gửi dữ liệu sang Trợ lý Chỉ số 766.' + (tail || ' Bạn có thể đóng tab này.'));
     } else {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: 'application/json' }));
@@ -344,8 +407,20 @@ function indexBochi(b) {
 }
 async function acceptBochi(data, how) {
   if (!data || data.kind !== 'bcs766' || !data.snaps || !data.units) { toast('Đồng bộ thất bại: dữ liệu nhận được không đúng định dạng bochiso766.', 5000, 'err'); return false; }
+  /* gộp chi tiết của lần đồng bộ trước trong cùng ngày, cùng tỉnh (lần bấm sau chỉ lấy phần còn thiếu) */
+  const old = S.bochi;
+  if (old?.details && data.details && old.province?.id === data.province?.id && new Date(old.at).toLocaleDateString('sv-SE') === new Date(data.at).toLocaleDateString('sv-SE')) {
+    for (const [id, D] of Object.entries(old.details)) {
+      const N = data.details[id] || (data.details[id] = { per: {} });
+      for (const [pid, P] of Object.entries(D.per)) if (!N.per[pid]) N.per[pid] = P;
+      for (const k of ['os', 'fee', 'pop']) if (!N[k] && D[k]) N[k] = D[k];
+    }
+    data.dict = { ...(old.dict || {}), ...(data.dict || {}) };
+    if (!data.ledger && old.ledger?.unit === data.unit) data.ledger = old.ledger;
+  }
   indexBochi(data);
-  S.bochi = data; for (const k in _targets) delete _targets[k];
+  S.bochi = data; for (const k in _targets) delete _targets[k]; _ledCache.clear(); _leadCache.clear();
+  if (data.fail) setTimeout(() => toast(`Còn ${data.fail} phần chi tiết chưa lấy được vì máy chủ bochiso766 bận. Bấm dấu trang lần nữa để lấy tiếp.`, 7000, 'err'), 4200);
   await store.set('bochi', data);
   if (data.province && !S.cfg.provinceId) { S.cfg.provinceId = data.province.id; S.cfg.provinceName = data.province.name; await saveCfg(); }
   toast(`Đồng bộ thành công (${how}): ${data.province?.name || ''}, ${Object.keys(data.snaps).length} kỳ`, 4000, 'ok');
@@ -354,7 +429,11 @@ async function acceptBochi(data, how) {
 }
 window.addEventListener('message', e => {
   if (e.origin !== 'https://bochiso766.com') return;
-  if (e.data && e.data.type === 'tl766-hello' && e.source) e.source.postMessage({ type: 'tl766-unit', unitId: S.cfg.unitId }, 'https://bochiso766.com');
+  if (e.data && e.data.type === 'tl766-hello' && e.source) {
+    const b = S.bochi, have = {};
+    if (b?.details) for (const [id, D] of Object.entries(b.details)) have[id] = [...Object.keys(D.per), ...(D.os && D.fee && D.pop ? ['_y'] : [])];
+    e.source.postMessage({ type: 'tl766-unit', unitId: S.cfg.unitId, detail: S.cfg.detailUnits || [], have, haveDay: b ? new Date(b.at).toLocaleDateString('sv-SE') : null }, 'https://bochiso766.com');
+  }
   if (e.data && e.data.type === 'tl766-sync') acceptBochi(e.data.data, 'tự động');
 });
 
@@ -731,7 +810,30 @@ const LEDGER = {
   DOSSIER_ONLINE_PAYMENT: 'paid', DOSSIER_ONLINE_CHANNEL: 'oc:DOSSIER_ONLINE_CHANNEL', ONLINE_SERVICE_HAS_DOSSIER: 'oc:ONLINE_SERVICE_HAS_DOSSIER',
   FORMALITY_ONLINE_PAYMENT: 'tthc-paid', FORMALITY_FEE_DOSSIER: 'tthc-paid',
 };
-const ledgerFor = id => S.bochi?.ledger && S.bochi.ledger.unit === id ? S.bochi.ledger : null;
+/* Bảng thủ tục của một đơn vị cho kỳ đang xem (dữ liệu bản 3: nhiều đơn vị, mọi kỳ; bản cũ: chỉ đơn vị chính, kỳ năm) */
+const _ledCache = new Map();
+function ledgerFor(id, pid = curPeriod().id) {
+  const b = S.bochi; if (!b) return null;
+  const D = b.details?.[id];
+  if (D) {
+    const yk = 'year-' + (b.year || new Date().getFullYear());
+    const usePid = D.per[pid] ? pid : D.per[yk] ? yk : null; if (!usePid) return null;
+    const ck = id + '|' + usePid + '|' + b.at; if (_ledCache.has(ck)) return _ledCache.get(ck);
+    const P = D.per[usePid];
+    const led = { unit: id, pid: usePid, date: P.date, rows: P.rows.map(([c, m, oc]) => [c, (b.dict[c] || [])[0] || c, (b.dict[c] || [])[1] || '', m, oc]) };
+    _ledCache.set(ck, led); return led;
+  }
+  return b.ledger && b.ledger.unit === id ? b.ledger : null;
+}
+const hasDetail = id => !!(S.bochi?.details?.[id] || (S.bochi?.ledger && S.bochi.ledger.unit === id));
+/* Hàng thủ tục cho một chỉ tiêu: ưu tiên bảng chuyên biệt (DVC trực tuyến, phí/lệ phí) nếu có */
+function detailRows(id, code) {
+  const b = S.bochi, D = b?.details?.[id], dict = b?.dict || {};
+  const nm = c => (dict[c] || [])[0] || c, fd = c => (dict[c] || [])[1] || '';
+  if (code === 'ONLINE_SERVICE_HAS_DOSSIER' && D?.os) return D.os.rows.filter(r => r[1]).map(([c, services, withOn, withoutOn, online, received]) => ({ code: c, name: nm(c), field: fd(c), num: withOn || 0, den: services, miss: services - (withOn || 0), note: `${fmtInt(received)} hồ sơ, ${fmtInt(online)} trực tuyến` })).sort((a, b) => b.miss - a.miss || b.den - a.den);
+  if (code === 'FORMALITY_ONLINE_PAYMENT' && D?.fee) return D.fee.rows.filter(r => r[4] === 'financial').map(([c, rec, fin, paid]) => ({ code: c, name: nm(c), field: fd(c), num: paid > 0 ? 1 : 0, den: 1, miss: paid > 0 ? 0 : 1, note: `${fmtInt(paid)}/${fmtInt(fin)} hồ sơ có phí đã thanh toán trực tuyến` })).sort((a, b) => b.miss - a.miss);
+  return ledgerRows(ledgerFor(id), code);
+}
 function ledgerRows(led, code) {
   const key = LEDGER[code]; if (!key || !led) return null;
   const out = [];
@@ -763,16 +865,114 @@ function openModal(title, html) {
   $('#modalBody').scrollTop = 0;
 }
 function closeModal() { const d = $('#modal'); if (d.open) d.close ? d.close() : d.removeAttribute('open'); }
+/* ---------- Đơn vị đứng thứ 1 (theo kỳ đang xem, trong cùng cấp) ---------- */
+const _leadCache = new Map();
+function leadersFor(pid, level) {
+  const snap = snapFor(pid); if (!snap || !level) return null;
+  const ck = pid + '|' + level + '|' + S.bochi.at; if (_leadCache.has(ck)) return _leadCache.get(ck);
+  const tot = {}; snap.groups.forEach(g => g.rows.forEach(r => { if (levelOf(r[0]) === level) tot[r[0]] = (tot[r[0]] || 0) + (r[1] || 0); }));
+  const out = { groups: {}, metrics: {} };
+  for (const g of snap.groups) {
+    const R = g.rows.filter(r => levelOf(r[0]) === level && r[1] != null);
+    if (R.length) { const b = R.slice().sort((a, c) => (c[1] - a[1]) || (tot[c[0]] - tot[a[0]]))[0]; out.groups[g.g] = { id: b[0], score: b[1], mx: b[2], tied: R.filter(r => Math.abs(r[1] - b[1]) < 1e-9).length }; }
+    const codes = [...new Set(R.flatMap(r => r[3].map(m => m[0])))];
+    for (const code of codes) {
+      const M = R.map(r => ({ id: r[0], m: r[3].find(m => m[0] === code) })).filter(x => x.m && x.m[4] != null && x.m[6]);
+      if (!M.length) continue;
+      M.sort((a, c) => (c.m[4] - a.m[4]) || ((c.m[3] || 0) - (a.m[3] || 0)) || (tot[c.id] - tot[a.id]));
+      const b = M[0]; out.metrics[code] = { id: b.id, num: b.m[1], den: b.m[2], ratio: b.m[3], s: b.m[4], mx: b.m[5], group: g.g, tied: M.filter(x => Math.abs(x.m[4] - b.m[4]) < 1e-9).length };
+    }
+  }
+  _leadCache.set(ck, out); return out;
+}
+/* So sánh từng thủ tục: đơn vị A với đơn vị số 1 (B) cho một chỉ tiêu */
+function openCompareModal(x, aId, bId) {
+  const A = S.bochi.unitIndex[aId]?.[1] || '', B = S.bochi.unitIndex[bId]?.[1] || '';
+  const ra = hasDetail(aId) ? detailRows(aId, x.code) : null, rb = hasDetail(bId) ? detailRows(bId, x.code) : null;
+  const L = leadersFor(curPeriod().id, levelOf(aId))?.metrics[x.code];
+  const head = `<div class="kpis mk">
+      <div class="kpi"><div class="kl">${esc(shortName(A))}</div><div class="kv">${fmtInt(x.num)} <small>/ ${fmtInt(x.den)}</small></div><div class="ks">${fmt(x.ratio)}% · ${fmt(x.s)}/${fmt(x.mx)} điểm</div></div>
+      <div class="kpi pri"><div class="kl">Số 1: ${esc(shortName(B))}</div><div class="kv">${L ? fmtInt(L.num) : '–'} <small>/ ${L ? fmtInt(L.den) : '–'}</small></div><div class="ks">${L ? fmt(L.ratio) + '% · ' + fmt(L.s) + '/' + fmt(L.mx) + ' điểm' : ''}${L && L.tied > 1 ? ` · ${L.tied} đơn vị cùng điểm cao nhất` : ''}</div></div>
+      <div class="kpi"><div class="kl">Chênh lệch</div><div class="kv">${L ? arrow((x.s ?? 0) - L.s) : '–'}</div><div class="ks">${L ? 'tỷ lệ ' + arrow((x.ratio ?? 0) - (L.ratio ?? 0), 2, ' điểm %') : ''}</div></div></div>`;
+  if (!ra || !rb) {
+    openModal('So với đơn vị số 1 — ' + x.name, head + emptyBox('Chưa có chi tiết theo thủ tục để so sánh',
+      `Cần chi tiết của ${!ra ? `<b>${esc(shortName(A))}</b>` : ''}${!ra && !rb ? ' và ' : ''}${!rb ? `<b>${esc(shortName(B))}</b>` : ''}. Bản đồng bộ mới tự lấy chi tiết cho các đơn vị đứng thứ 1 và danh sách bạn chọn.`,
+      `<div class="row wrap" style="margin-top:10px">${[!ra && aId, !rb && bId].filter(Boolean).map(i => `<button class="btn" data-adddetail="${i}">+ Thêm ${esc(shortName(S.bochi.unitIndex[i]?.[1] || ''))}</button>`).join('')}<a class="btn ghost" href="#/sync" data-close-modal>⟳ Đồng bộ</a></div>`));
+    return;
+  }
+  const mb = {}; rb.forEach(r => mb[r.code] = r); const ma = {}; ra.forEach(r => ma[r.code] = r);
+  const codes = [...new Set([...ra.map(r => r.code), ...rb.map(r => r.code)])];
+  const dict = S.bochi.dict || {};
+  const rows = codes.map(c => { const a = ma[c], b = mb[c]; return { code: c, name: (a || b).name, field: (a || b).field, a, b, ra: a ? a.num / a.den : null, rb: b ? b.num / b.den : null }; })
+    .map(r => ({ ...r, gap: r.ra != null && r.rb != null ? r.ra - r.rb : null }));
+  const st = { f: 'both', q: '', sort: 'amiss', dir: -1 };
+  openModal('So với đơn vị số 1 — ' + x.name, head + `<div class="tiny muted" style="margin:-4px 0 8px">Tỷ lệ đạt theo từng thủ tục của hai đơn vị (${esc(curPeriod().label)}). Đỏ: đơn vị của bạn thấp hơn số 1 từ 5 điểm % trở lên.</div>
+    <div class="row wrap" style="margin-bottom:10px"><div class="seg mini" id="cTabs"><button data-cf="both">Cả hai cùng có</button><button data-cf="a">Chỉ ${esc(shortName(A))}</button><button data-cf="b">Chỉ đơn vị số 1</button><button data-cf="all">Tất cả</button></div>
+    <input id="cQ" type="search" class="grow" placeholder="🔍 Mã hoặc tên thủ tục"><button class="btn ghost" id="cX">⤓ Excel</button></div><div id="cT"></div>`);
+  const pct = v => v == null ? '–' : fmt(v * 100, 1) + '%';
+  const val = (r, k) => k === 'amiss' ? (r.a ? r.a.miss : -1) : k === 'gap' ? (r.gap ?? -9) : k === 'ra' ? (r.ra ?? -1) : k === 'rb' ? (r.rb ?? -1) : k === 'name' ? r.name : r.code;
+  const draw = () => {
+    $$('#cTabs button').forEach(b => b.classList.toggle('on', b.dataset.cf === st.f));
+    const q = norm(st.q).trim();
+    const Lr = rows.filter(r => (st.f === 'all' || (st.f === 'both' ? r.a && r.b : st.f === 'a' ? r.a && !r.b : !r.a && r.b)) && (!q || norm(r.code + ' ' + r.name).includes(q)))
+      .sort((p, q2) => { const va = val(p, st.sort), vb = val(q2, st.sort); return (typeof va === 'string' ? va.localeCompare(vb, 'vi') : va - vb) * st.dir; });
+    const th = (k, t, c = '') => `<th class="clk ${c}" data-cs="${k}">${t}${st.sort === k ? (st.dir < 0 ? ' ↓' : ' ↑') : ''}</th>`;
+    $('#cT').innerHTML = Lr.length ? `<div class="scroll" style="max-height:60vh"><table class="mt"><thead><tr>${th('code', 'Mã', 'l')}${th('name', 'Thủ tục', 'l')}<th>Của tôi<br><span class="muted">đạt/tổng</span></th>${th('ra', 'Tỷ lệ')}${th('amiss', 'Chưa đạt')}<th>Số 1<br><span class="muted">đạt/tổng</span></th>${th('rb', 'Tỷ lệ')}${th('gap', 'Chênh')}</tr></thead><tbody>
+      ${Lr.map(r => `<tr><td class="l">${esc(r.code)}</td><td class="l wrapcell">${esc(r.name)}<div class="tiny muted">${esc(r.field)}</div></td>
+        <td>${r.a ? fmtInt(r.a.num) + '/' + fmtInt(r.a.den) : '–'}</td><td>${pct(r.ra)}</td><td class="${r.a?.miss ? 'bad' : ''}">${r.a ? fmtInt(r.a.miss) : '–'}</td>
+        <td>${r.b ? fmtInt(r.b.num) + '/' + fmtInt(r.b.den) : '–'}</td><td>${pct(r.rb)}</td><td class="${r.gap != null && r.gap <= -0.05 ? 'bad' : r.gap != null && r.gap >= 0.05 ? 'good' : 'muted'}">${r.gap == null ? '–' : (r.gap >= 0 ? '+' : '−') + fmt(Math.abs(r.gap) * 100, 1)}</td></tr>`).join('')}</tbody></table></div><div class="tiny muted" style="margin-top:6px">${Lr.length} thủ tục</div>`
+      : emptyBox('Không có thủ tục phù hợp', 'Đổi thẻ lọc hoặc ô tìm kiếm.');
+  };
+  draw();
+  const mbody = $('#modalBody');
+  mbody.onclick = e => { const t = e.target.closest('[data-cf]'); if (t) { st.f = t.dataset.cf; draw(); return; } const s = e.target.closest('[data-cs]'); if (s) { const k = s.dataset.cs; if (st.sort === k) st.dir = -st.dir; else { st.sort = k; st.dir = ['code', 'name'].includes(k) ? 1 : -1; } draw(); } };
+  $('#cQ').oninput = e => { st.q = e.target.value; draw(); };
+  $('#cX').onclick = () => download(`so-sanh-so1-${x.code}.csv`, csv([['Mã', 'Thủ tục', 'Lĩnh vực', 'Của tôi - đạt', 'Của tôi - tổng', 'Của tôi - tỷ lệ %', 'Số 1 - đạt', 'Số 1 - tổng', 'Số 1 - tỷ lệ %', 'Chênh (điểm %)'], ...rows.map(r => [r.code, r.name, r.field, r.a?.num, r.a?.den, r.ra != null ? Math.round(r.ra * 1000) / 10 : '', r.b?.num, r.b?.den, r.rb != null ? Math.round(r.rb * 1000) / 10 : '', r.gap != null ? Math.round(r.gap * 1000) / 10 : ''])]));
+}
+/* ----- So với đơn vị số 1 ----- */
+V.leaders = async () => `<div id="ld">${loading()}</div>`;
+V.leaders.after = async (args) => {
+  const id = args[0] || S.cfg.unitId, p = curPeriod(), el = $('#ld');
+  if (!S.bochi) { el.innerHTML = needBochi(); return; }
+  const det = unitDetail(p.id, id), level = levelOf(id);
+  if (!det || !['COMMUNE', 'PROVINCE'].includes(level)) { el.innerHTML = bochiPeriodNote(p.id) || emptyBox('Chưa có dữ liệu cho đơn vị này', 'Chọn một xã, phường hoặc sở, ngành thuộc tỉnh đã đồng bộ.'); return; }
+  const LD = leadersFor(p.id, level); const name = S.bochi.unitIndex[id]?.[1] || '';
+  const peers = peerTotals(p.id, level); const top = peers[0], me = peers.find(x => x.id === id);
+  const ms = det.groups.flatMap(g => g.metrics.filter(m => m.app && LD.metrics[m.code]).map(m => ({ ...m, g: g.g, L: LD.metrics[m.code] })));
+  const leadN = ms.filter(m => m.L.id === id || Math.abs((m.s ?? 0) - m.L.s) < 1e-9).length;
+  const gapSum = ms.reduce((a, m) => a + Math.max(0, m.L.s - (m.s ?? 0)), 0);
+  const picks = [...new Set([S.cfg.unitId, ...(S.cfg.detailUnits || [])].filter(Boolean))].filter(u => levelOf(u) === level);
+  setTitle('So với đơn vị số 1'); setSub(`${esc(name)} · ${esc(p.label)} · so với đơn vị đứng thứ 1 ở từng nhóm, từng chỉ tiêu (${level === 'COMMUNE' ? 'xã, phường' : 'sở, ngành'})`);
+  el.innerHTML = (picks.length > 1 ? `<div class="seg mini" style="margin-bottom:12px;overflow-x:auto">${picks.map(u => `<button class="${u === id ? 'on' : ''}" data-go="#/leaders/${u}">${esc(shortName(S.bochi.unitIndex[u]?.[1] || ''))}</button>`).join('')}</div>` : '')
+    + kpis([
+      { l: 'Tổng điểm', v: `${fmt(det.total)} <small>/ ${fmt(det.max)}</small>`, s: `Hạng ${me?.rank}/${peers.length}`, tone: 'pri' },
+      top ? { l: 'Đứng thứ 1 tổng', v: fmt(top.score), s: top.id === id ? 'Chính là đơn vị này 🎉' : `${esc(shortName(top.name))} · hơn ${fmt(top.score - det.total)}đ` } : null,
+      { l: 'Chỉ tiêu ngang số 1', v: `${leadN} <small>/ ${ms.length}</small>`, s: 'đạt điểm bằng đơn vị dẫn đầu' },
+      { l: 'Tổng điểm thua số 1', v: `<span class="bad">${fmt(gapSum)}</span> <small>điểm</small>`, s: 'cộng dồn các chỉ tiêu còn thua' },
+    ])
+    + det.groups.map(g => { const GL = LD.groups[g.g]; const gm1 = ms.filter(m => m.g === g.g); return `<div class="card"><div class="between" style="flex-wrap:wrap"><h2 style="margin:0"><span class="lg" style="background:${gm(g.g).c};width:10px;height:10px;border-radius:3px"></span>${esc(gm(g.g).s)}</h2>
+      <div class="small">Bạn <b>${fmt(g.s)}</b>/${fmt(g.mx)} · Số 1: ${GL ? `<b>${esc(shortName(S.bochi.unitIndex[GL.id]?.[1] || ''))}</b> ${fmt(GL.score)}${GL.tied > 1 ? ` <span class="muted">(${GL.tied} đơn vị cùng điểm)</span>` : ''}` : '–'} ${GL ? arrow(g.s - GL.score) : ''}</div></div>
+      <div class="scroll" style="margin-top:8px"><table><thead><tr><th class="l">Chỉ tiêu</th><th>Của bạn</th><th>Điểm</th><th class="l">Đơn vị số 1</th><th>Số 1</th><th>Điểm</th><th>Chênh</th><th></th></tr></thead><tbody>
+      ${gm1.map(m => { const L = m.L, self = L.id === id || Math.abs((m.s ?? 0) - L.s) < 1e-9; return `<tr><td class="l wrapcell">${esc(m.name)}</td>
+        <td>${m.den != null ? fmtInt(m.num) + '/' + fmtInt(m.den) : '–'}<div class="tiny muted">${m.ratio != null ? fmt(m.ratio) + '%' : ''}</div></td><td><b>${fmt(m.s)}</b></td>
+        <td class="l">${self && L.id === id ? '<span class="tag" style="background:#e3f5e9;color:#18794e">★ Bạn dẫn đầu</span>' : esc(shortName(S.bochi.unitIndex[L.id]?.[1] || ''))}${L.tied > 1 ? `<div class="tiny muted">${L.tied} đơn vị cùng điểm cao nhất</div>` : ''}</td>
+        <td>${L.den != null ? fmtInt(L.num) + '/' + fmtInt(L.den) : '–'}<div class="tiny muted">${L.ratio != null ? fmt(L.ratio) + '%' : ''}</div></td><td><b>${fmt(L.s)}</b></td>
+        <td>${self ? '<span class="good">✓</span>' : arrow((m.s ?? 0) - L.s)}</td>
+        <td>${L.id !== id && LEDGER[m.code] ? `<button class="btn ghost sm" data-cmp="${m.code}">So sánh thủ tục</button>` : ''}</td></tr>`; }).join('')}</tbody></table></div></div>`; }).join('')
+    + `<div class="tiny muted">"Đơn vị số 1": điểm chỉ tiêu cao nhất trong cùng cấp; nếu nhiều đơn vị cùng điểm, chọn đơn vị có tỷ lệ cao hơn, rồi tổng điểm cao hơn.</div>`;
+  el.onclick = e => { const c = e.target.closest('[data-cmp]'); if (c) { const m = ms.find(x => x.code === c.dataset.cmp); openCompareModal(m, id, m.L.id); } };
+};
 /* Bảng thủ tục liên quan tới một chỉ tiêu: bấm vào con số trong bảng chỉ tiêu thành phần */
 function openTthcModal(x, unitId, mode = 'all') {
   const led = ledgerFor(unitId); const uname = S.bochi?.unitIndex?.[unitId]?.[1] || '';
   if (!led) {
+    const have = Object.keys(S.bochi?.details || {}).map(i => shortName(S.bochi.unitIndex[i]?.[1] || '')).filter(Boolean);
     openModal(x.name, emptyBox('Chưa có số liệu theo thủ tục cho đơn vị này',
-      `Bảng thủ tục chỉ lấy cho <b>đơn vị của bạn</b> khi đồng bộ bochiso766 (để không phát sinh lượt tính phí). Hiện đơn vị đã lấy: <b>${esc(S.bochi?.unitIndex?.[S.bochi?.ledger?.unit]?.[1] || 'chưa có')}</b>.`,
-      `<div class="row wrap" style="margin-top:10px">${unitId !== S.cfg.unitId ? `<button class="btn" data-setme="${unitId}" data-close-modal>Đặt làm đơn vị của tôi</button>` : ''}<a class="btn ghost" href="#/sync" data-close-modal>⟳ Đồng bộ lại</a></div>`));
+      `Chi tiết theo thủ tục chỉ lấy cho các đơn vị trong danh sách "Đơn vị lấy chi tiết" và các đơn vị đứng thứ 1. ${have.length ? `Hiện đã có: <b>${esc(have.slice(0, 12).join(', '))}${have.length > 12 ? '…' : ''}</b>.` : ''}`,
+      `<div class="row wrap" style="margin-top:10px"><button class="btn" data-adddetail="${unitId}" data-close-modal>+ Thêm đơn vị này vào danh sách lấy chi tiết</button><a class="btn ghost" href="#/sync" data-close-modal>⟳ Đồng bộ</a></div>`));
     return;
   }
-  const rows = ledgerRows(led, x.code) || [];
+  const rows = detailRows(unitId, x.code) || [];
   const st = { tab: mode === 'miss' ? 'miss' : 'all', sort: mode === 'num' ? 'num' : mode === 'den' ? 'den' : 'miss', dir: -1, q: '', f: '', page: 0, per: 25 };
   const fields = [...new Set(rows.map(r => r.field))].sort((a, b) => a.localeCompare(b, 'vi'));
   const tot = rows.reduce((a, r) => [a[0] + r.num, a[1] + r.den], [0, 0]);
@@ -903,6 +1103,13 @@ V.group.after = async (args) => {
   const name = S.bochi.unitIndex[id]?.[1] || ''; setTitle(name); setSub(`${esc(p.label)} · chi tiết nhóm <b>${esc(m.s)}</b>`);
   setActs(`<div class="seg mini tabs"><button data-go="#/unit/${id}">Tổng quan</button><button class="on">Chi tiết điểm số</button></div>`);
   const cg = cohortGroup(p.id, level, grp.g); const meG = cg.find(x => x.id === id); const led = ledgerFor(id);
+  const LD = leadersFor(p.id, level);
+  const leadCell = x => {
+    const L = x.app && LD?.metrics[x.code]; if (!L) return '<td class="l muted">–</td>';
+    if (L.id === id) return `<td class="l"><span class="tag" style="background:#e3f5e9;color:#18794e">★ Đang dẫn đầu</span>${L.tied > 1 ? `<div class="tiny muted">cùng ${L.tied - 1} đơn vị khác</div>` : ''}</td>`;
+    const gap = (x.s ?? 0) - L.s;
+    return `<td class="l"><button class="leadlink" data-lead="${x.code}" title="So sánh từng thủ tục với đơn vị số 1">${esc(shortName(S.bochi.unitIndex[L.id]?.[1] || ''))}</button><div class="tiny muted">${L.den != null ? fmtInt(L.num) + '/' + fmtInt(L.den) + ' · ' : ''}${L.ratio != null ? fmt(L.ratio) + '% · ' : ''}${fmt(L.s)}đ ${gap < -0.004 ? `<span class="bad">(bạn ${sign(gap)})</span>` : ''}</div>${hasDetail(L.id) ? '' : '<div class="tiny warn">chưa có chi tiết</div>'}</td>`;
+  };
   const hs = histOf(id);
   el.innerHTML = `<div class="strip">${[['total', 'Tổng', det.total, det.max, '#3d5a8c'], ...det.groups.map(x => [x.g, gm(x.g).s.split(',')[0], x.s, x.mx, gm(x.g).c])].map(([k, l, v, mx, c]) => `<a class="pill ${k === grp.g ? 'on' : ''}" href="${k === 'total' ? `#/unit/${id}` : `#/group/${id}/${k}`}" style="--c:${c}"><span class="tiny">${esc(l)}</span><b>${fmt(v)}</b><span class="tiny muted">/${fmt(mx)}</span></a>`).join('')}</div>
     <div class="card"><div class="between"><div><div class="tiny muted">CHI TIẾT NHÓM CHỈ TIÊU</div><b style="font-size:18px">${esc(m.s)}</b><div class="small muted">${esc(name)} · ${esc(p.label)}</div></div>
@@ -924,12 +1131,12 @@ V.group.after = async (args) => {
     }
     box.innerHTML = `<div class="card"><div class="between"><h2>Kết quả các chỉ tiêu thành phần</h2><div class="row"><a class="btn soft sm" href="#/sim/${id}">Giả lập</a><button class="btn ghost sm" id="mX">⤓ Excel</button></div></div>
       <div class="tiny muted" style="margin-bottom:6px">${led ? 'Bấm vào <span class="numlink">con số</span> (số lượng đạt, tổng số, chưa đạt) để mở bảng thủ tục liên quan.' : S.bochi.ledger ? 'Bảng thủ tục chỉ có cho đơn vị của bạn (đơn vị đã chọn khi đồng bộ).' : 'Đồng bộ lại bochiso766 để bấm vào con số và xem bảng thủ tục.'}</div>
-      <div class="scroll"><table><tr><th class="l">Chỉ tiêu</th><th>Số lượng đạt</th><th>Tổng số</th><th>Tỷ lệ</th><th>Điểm</th><th>Tối đa</th><th>Chưa đạt</th></tr>
+      <div class="scroll"><table><tr><th class="l">Chỉ tiêu</th><th>Số lượng đạt</th><th>Tổng số</th><th>Tỷ lệ</th><th>Điểm</th><th>Tối đa</th><th>Chưa đạt</th><th class="l">Đơn vị số 1 <span class="muted">(bấm để so sánh)</span></th></tr>
       ${grp.metrics.map(x => { const can = LEDGER[x.code] && x.app && x.den != null; const miss = x.app && x.s != null ? x.mx - x.s : null;
         const nl = (v, mode, txt) => v == null ? '–' : can ? `<button class="numlink" data-mx="${x.code}" data-mode="${mode}" title="Xem thủ tục liên quan">${txt}</button>` : txt;
         return `<tr><td class="l wrapcell">${esc(x.name)}${x.target < 1 ? `<div class="tiny muted">Ngưỡng đủ điểm ${Math.round(x.target * 100)}%</div>` : ''}${!x.app ? '<div class="tiny muted">Không áp dụng cho cấp này</div>' : ''}</td>
-        <td>${nl(x.num, 'num', fmtInt(x.num))}</td><td>${nl(x.den, 'den', fmtInt(x.den))}</td><td>${x.ratio != null ? fmt(x.ratio) + '%' : '–'}</td><td class="good">${x.s != null ? fmt(x.s) : '–'}</td><td>${fmt(x.mx)}</td><td class="${miss > 0.004 ? 'bad' : ''}"><b>${miss != null && x.den != null && x.num != null ? nl(miss, 'miss', fmt(miss)) : miss != null ? fmt(miss) : '–'}</b>${miss > 0.004 && x.den ? `<div class="tiny muted">${fmtInt(x.den - x.num)} chưa đạt</div>` : ''}</td></tr>`; }).join('')}
-      <tr style="background:var(--pri-2)"><td class="l"><b>Cộng nhóm</b></td><td></td><td></td><td></td><td><b>${fmt(grp.s)}</b></td><td><b>${fmt(grp.mx)}</b></td><td><b>${fmt(grp.mx - grp.s)}</b></td></tr></table></div></div><div id="tthcBox"></div>`;
+        <td>${nl(x.num, 'num', fmtInt(x.num))}</td><td>${nl(x.den, 'den', fmtInt(x.den))}</td><td>${x.ratio != null ? fmt(x.ratio) + '%' : '–'}</td><td class="good">${x.s != null ? fmt(x.s) : '–'}</td><td>${fmt(x.mx)}</td><td class="${miss > 0.004 ? 'bad' : ''}"><b>${miss != null && x.den != null && x.num != null ? nl(miss, 'miss', fmt(miss)) : miss != null ? fmt(miss) : '–'}</b>${miss > 0.004 && x.den ? `<div class="tiny muted">${fmtInt(x.den - x.num)} chưa đạt</div>` : ''}</td>${leadCell(x)}</tr>`; }).join('')}
+      <tr style="background:var(--pri-2)"><td class="l"><b>Cộng nhóm</b></td><td></td><td></td><td></td><td><b>${fmt(grp.s)}</b></td><td><b>${fmt(grp.mx)}</b></td><td><b>${fmt(grp.mx - grp.s)}</b></td><td class="l">${LD?.groups[grp.g] ? `<span class="small">${esc(shortName(S.bochi.unitIndex[LD.groups[grp.g].id]?.[1] || ''))}</span> <b>${fmt(LD.groups[grp.g].score)}</b>` : ''}</td></tr></table></div></div><div id="tthcBox"></div>`;
     $('#mX').onclick = () => download(`chi-tieu-${grp.g}-${shortName(name).replace(/\s+/g, '-')}.csv`, csv([['Chỉ tiêu', 'Số lượng đạt', 'Tổng số', 'Tỷ lệ %', 'Điểm', 'Tối đa', 'Chưa đạt'], ...grp.metrics.map(x => [x.name, x.num, x.den, x.ratio, x.s, x.mx, x.app && x.s != null ? Math.round((x.mx - x.s) * 100) / 100 : ''])]));
   };
   drawMain();
@@ -939,7 +1146,9 @@ V.group.after = async (args) => {
     const t = e.target.closest('[data-gtab]'); if (t) { UI.gtab = t.dataset.gtab; $$('[data-gtab]').forEach(b => b.classList.toggle('on', b === t)); drawMain(); return; }
     if (e.target.closest('[data-close-tthc]')) { $('#tthcBox').innerHTML = ''; return; }
     const nb = e.target.closest('[data-mx]');
-    if (nb) { const x = grp.metrics.find(y => y.code === nb.dataset.mx); openTthcModal(x, id, nb.dataset.mode); }
+    if (nb) { const x = grp.metrics.find(y => y.code === nb.dataset.mx); openTthcModal(x, id, nb.dataset.mode); return; }
+    const lb = e.target.closest('[data-lead]');
+    if (lb) { const x = grp.metrics.find(y => y.code === lb.dataset.lead); openCompareModal(x, id, LD.metrics[x.code].id); }
   };
 };
 
@@ -1530,7 +1739,14 @@ V.inbox.after = () => {
 /* ----- Đồng bộ bochiso766 ----- */
 V.sync = () => {
   const b = S.bochi;
-  return `<div class="card ${b ? '' : 'tint'}"><h2>Trạng thái</h2>${b ? `<div class="small">Đã có dữ liệu <b>${esc(b.province?.name || '')}</b> · ${Object.keys(b.snaps).length} kỳ · ${b.units.length} đơn vị<br><span class="muted">Đồng bộ lúc ${new Date(b.at).toLocaleString('vi-VN')}</span></div>` : '<div class="small">Chưa có dữ liệu chi tiết chỉ tiêu.</div>'}</div>
+  const det = b?.details ? Object.keys(b.details) : [];
+  const nm = id => shortName(b?.unitIndex?.[id]?.[1] || '');
+  return `<div class="card ${b ? '' : 'tint'}"><h2>Trạng thái</h2>${b ? `<div class="small">Đã có dữ liệu <b>${esc(b.province?.name || '')}</b> · ${Object.keys(b.snaps).length} kỳ · ${b.units.length} đơn vị · chi tiết theo thủ tục: <b>${det.length || (b.ledger ? 1 : 0)} đơn vị</b><br><span class="muted">Đồng bộ lúc ${new Date(b.at).toLocaleString('vi-VN')}</span></div>
+    ${det.length ? `<details style="margin-top:8px"><summary class="small"><b>Xem các đơn vị đã có chi tiết</b></summary><div class="row wrap" style="margin-top:6px">${det.map(id => `<span class="tag" title="${Object.keys(b.details[id].per).length} kỳ">${esc(shortName(b.unitIndex[id]?.[1] || id))}${(b.leaders || []).some(l => l.unit === id) ? ' 🥇' : ''}</span>`).join('')}</div><div class="tiny muted" style="margin-top:4px">🥇 = đứng thứ 1 ở ít nhất một nhóm hoặc chỉ tiêu</div></details>` : ''}` : '<div class="small">Chưa có dữ liệu chi tiết chỉ tiêu.</div>'}</div>
+  <div class="card"><h2>Đơn vị lấy chi tiết</h2>
+    <div class="small muted" style="margin-bottom:8px">Mỗi lần đồng bộ, dấu trang lấy <b>đủ chi tiết mọi kỳ</b> (theo thủ tục, dịch vụ công trực tuyến, phí/lệ phí, dữ liệu dân cư) cho: đơn vị của bạn, các đơn vị dưới đây, và <b>tự động thêm các đơn vị đứng thứ 1</b> ở 6 nhóm và từng chỉ tiêu. Lấy chậm, tối đa 3 lượt cùng lúc, nên mất vài phút.</div>
+    <div class="row wrap" id="dlist">${[S.cfg.unitId, ...(S.cfg.detailUnits || [])].filter(Boolean).map((id, i) => `<span class="tag" style="font-size:13px;padding:5px 10px">${esc(i === 0 ? '★ ' + (S.cfg.unitName || '') : nm(id) || id)}${i ? ` <button class="star" style="min-width:24px;min-height:24px;font-size:13px" data-rmdetail="${id}" aria-label="Bỏ">✕</button>` : ''}</span>`).join('')}</div>
+    <div style="max-width:420px;margin-top:10px"><div class="combo" id="addDetail"></div></div></div>
   <div class="card"><h2>Cách lấy dữ liệu (máy tính)</h2>
     <ol class="small" style="padding-left:18px;line-height:1.8">
       <li>Kéo nút vàng này lên <b>thanh dấu trang</b> của trình duyệt (chỉ làm một lần): <a class="bm" href="${BOOKMARKLET}" onclick="event.preventDefault();toast('Hãy KÉO nút này lên thanh dấu trang, đừng bấm ở đây')">Gửi về Trợ lý 766</a></li>
@@ -1544,8 +1760,17 @@ V.sync = () => {
   ${b ? '<button class="btn ghost sm" id="delB">Xoá dữ liệu bochiso766 khỏi máy</button>' : ''}
   <p class="tiny muted">Dữ liệu chỉ được lưu trên máy của bạn (IndexedDB của trình duyệt), không gửi tới máy chủ nào khác. Bản APK sẽ mở bochiso766 ngay trong app và tự lấy dữ liệu sau khi bạn đăng nhập.</p>`;
 };
-V.sync.after = () => {
-  $('#openB').onclick = () => { const w = window.open(BOCHI + (S.cfg.unitId ? '#tl766=' + S.cfg.unitId : ''), 'bochiso766'); if (!w) toast('Trình duyệt chặn cửa sổ mới — hãy cho phép popup'); };
+V.sync.after = async () => {
+  /* thêm/bớt đơn vị lấy chi tiết */
+  try {
+    let items = [];
+    if (S.bochi) items = S.bochi.units.filter(u => u[2] === 'COMMUNE' || u[2] === 'PROVINCE').map(u => ({ v: u[0], t: shortName(u[1]), g: u[2] === 'COMMUNE' ? 'Xã, phường' : 'Sở, ngành' }));
+    else if (S.cfg.provinceId) { const U = await getUnits(S.cfg.provinceId, PERIODS[0]); items = U.all.map(u => ({ v: u.id, t: shortName(u.name), g: u.kind === 'COMMUNE' ? 'Xã, phường' : 'Sở, ngành' })); }
+    items.sort((a, b) => (a.g + a.t).localeCompare(b.g + b.t, 'vi'));
+    combo($('#addDetail'), { items, value: null, placeholder: '+ Gõ tên đơn vị để thêm…', ariaLabel: 'Thêm đơn vị lấy chi tiết', onPick: async x => { const L = S.cfg.detailUnits || (S.cfg.detailUnits = []); if (!L.includes(x.v) && x.v !== S.cfg.unitId) L.push(x.v); await saveCfg(); route(); } });
+  } catch { }
+  $('#dlist').onclick = async e => { const r = e.target.closest('[data-rmdetail]'); if (!r) return; S.cfg.detailUnits = (S.cfg.detailUnits || []).filter(i => i !== r.dataset.rmdetail); await saveCfg(); route(); };
+  $('#openB').onclick = () => { const w = window.open(BOCHI + (S.cfg.unitId ? '#tl766=' + S.cfg.unitId + ((S.cfg.detailUnits || []).length ? '&d=' + S.cfg.detailUnits.join(',') : '') : ''), 'bochiso766'); if (!w) toast('Trình duyệt chặn cửa sổ mới — hãy cho phép popup'); };
   $('#fileIn').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { await acceptBochi(JSON.parse(await f.text()), 'từ tệp'); } catch (er) { toast('Đồng bộ thất bại: tệp không đọc được (' + er.message + ')', 5000, 'err'); } };
   $('#copyC').onclick = () => { navigator.clipboard?.writeText($('#codeTa').value).then(() => toast('Đã sao chép')); };
   $('#delB') && ($('#delB').onclick = async () => { if (!confirm('Xoá dữ liệu bochiso766 đã lưu trên máy này?')) return; S.bochi = null; await store.del('bochi'); route(); });
@@ -1564,8 +1789,8 @@ V.settings.after = () => {
 function applyTheme() { if (S.cfg.theme) document.documentElement.dataset.theme = S.cfg.theme; else delete document.documentElement.dataset.theme; }
 
 /* ================= ĐIỀU HƯỚNG ================= */
-const TITLES = { quick: 'Báo cáo nhanh', home: 'Trang chủ', tools: 'Công cụ', rank: 'Xếp hạng', unit: 'Tổng quan', group: 'Nhóm chỉ tiêu', tthc: 'Phân tích theo thủ tục', sim: 'Mô phỏng kịch bản', suggest: 'Gợi ý cải thiện', compare: 'So sánh đơn vị', heatmap: 'Bảng màu nhóm chỉ số', provreport: 'Báo cáo hạng các tỉnh', changes: 'Bảng biến động', report: 'Báo cáo đơn vị', goals: 'Mục tiêu, việc cần làm', inbox: 'Thông báo', sync: 'Đồng bộ bochiso766', settings: 'Tài khoản', intro: 'Giới thiệu' };
-const ROOTS = ['quick', 'home', 'tools', 'rank', 'inbox', 'settings', 'unit', 'tthc', 'sim', 'suggest', 'compare', 'heatmap', 'provreport', 'changes', 'report', 'goals', 'sync'];
+const TITLES = { leaders: 'So với đơn vị số 1', quick: 'Báo cáo nhanh', home: 'Trang chủ', tools: 'Công cụ', rank: 'Xếp hạng', unit: 'Tổng quan', group: 'Nhóm chỉ tiêu', tthc: 'Phân tích theo thủ tục', sim: 'Mô phỏng kịch bản', suggest: 'Gợi ý cải thiện', compare: 'So sánh đơn vị', heatmap: 'Bảng màu nhóm chỉ số', provreport: 'Báo cáo hạng các tỉnh', changes: 'Bảng biến động', report: 'Báo cáo đơn vị', goals: 'Mục tiêu, việc cần làm', inbox: 'Thông báo', sync: 'Đồng bộ bochiso766', settings: 'Tài khoản', intro: 'Giới thiệu' };
+const ROOTS = ['leaders', 'quick', 'home', 'tools', 'rank', 'inbox', 'settings', 'unit', 'tthc', 'sim', 'suggest', 'compare', 'heatmap', 'provreport', 'changes', 'report', 'goals', 'sync'];
 const SUBS = {
   quick: 'Toàn cảnh điểm, hạng, nhóm chỉ tiêu và việc ưu tiên của đơn vị trên một trang',
   home: 'Điểm, thứ hạng và việc nên làm của đơn vị bạn', rank: 'Tỉnh/thành, xã/phường, sở/ngành theo tổng điểm hoặc từng nhóm chỉ số',
@@ -1577,7 +1802,7 @@ const SUBS = {
 const NAV = [
   ['Tổng quan', [['home', '⌂', 'Trang chủ'], ['unit/me', '◔', 'Tổng quan đơn vị', 'unit group'], ['changes', '☷', 'Biến động theo ngày']]],
   ['Xếp hạng', [['quick', '⚡', 'Báo cáo nhanh'], ['rank', '🏆', 'Bảng xếp hạng'], ['heatmap', '▦', 'Bảng màu nhóm chỉ số'], ['provreport', '▤', 'Hạng các tỉnh theo tháng']]],
-  ['Phân tích', [['tthc', '☰', 'Phân tích theo thủ tục'], ['sim', '⚖︎', 'Mô phỏng kịch bản'], ['suggest', '💡︎', 'Gợi ý cải thiện'], ['compare', '⇄', 'So sánh đơn vị']]],
+  ['Phân tích', [['leaders', '🥇', 'So với đơn vị số 1'], ['tthc', '☰', 'Phân tích theo thủ tục'], ['sim', '⚖︎', 'Mô phỏng kịch bản'], ['suggest', '💡︎', 'Gợi ý cải thiện'], ['compare', '⇄', 'So sánh đơn vị']]],
   ['Báo cáo', [['report', '⎙', 'Báo cáo đơn vị'], ['goals', '◎', 'Mục tiêu, việc cần làm'], ['inbox', '🔔︎', 'Thông báo']]],
   ['Hệ thống', [['sync', '⟳', 'Đồng bộ bochiso766'], ['settings', '⚙︎', 'Tài khoản, cài đặt']]],
 ];
@@ -1701,6 +1926,8 @@ document.addEventListener('click', async e => {
     return;
   }
   const t = e.target.closest('[data-addtodo]'); if (t) return addTodo(t.dataset.addtodo);
+  const ad = e.target.closest('[data-adddetail]');
+  if (ad) { const L = S.cfg.detailUnits || (S.cfg.detailUnits = []); if (!L.includes(ad.dataset.adddetail)) L.push(ad.dataset.adddetail); await saveCfg(); toast(`Đã thêm vào danh sách lấy chi tiết (${L.length} đơn vị). Hãy đồng bộ lại để tải.`, 4000, 'ok'); return; }
   const sm = e.target.closest('[data-setme]');
   if (sm) { S.cfg.unitId = sm.dataset.setme; S.cfg.provinceId = sm.dataset.pid || S.cfg.provinceId; const n = await store.get('names') || {}; S.cfg.unitName = shortName(n[S.cfg.unitId] || ''); await saveCfg(); sideFoot(); fillFilters(true); toast('Đã đặt làm đơn vị của bạn'); return; }
   const th = e.target.closest('[data-theme]'); if (th) { S.cfg.theme = th.dataset.theme; await saveCfg(); applyTheme(); route(); return; }

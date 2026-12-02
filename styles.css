@@ -318,12 +318,16 @@ dialog#modal::backdrop{background:rgba(10,15,25,.5)}
 .mhead{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);font-size:16px}
 #modalBody{padding:14px 18px 18px;overflow:auto}
 .kpis.mk{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))} .kpis.mk .kpi{box-shadow:none;background:var(--chip);border:0}
+.kpis.mk .kpi.pri{background:linear-gradient(135deg,var(--pri),#2c6cc4 60%,var(--acc));color:#fff}
 .warnnote{background:color-mix(in srgb,#f2a93b 14%,var(--card));border-radius:12px;padding:8px 12px;margin-bottom:6px} .warnnote summary{cursor:pointer;font-size:13.5px;font-weight:600}
 .warnnote2{background:color-mix(in srgb,#f2a93b 14%,var(--card));border-color:transparent}
 table.mt tr.sumrow td{background:var(--pri-2)}
 .numlink{border:0;background:none;padding:2px 4px;margin:-2px -4px;font:inherit;font-weight:700;color:var(--pri);text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer;border-radius:6px}
 .numlink:hover{background:var(--pri-2);text-decoration-style:solid}
 span.numlink{cursor:default}
+.leadlink{border:0;background:none;padding:0;font:inherit;font-size:13.5px;font-weight:700;color:var(--pri);cursor:pointer;text-align:left;text-decoration:underline dotted;text-underline-offset:3px}
+.leadlink::before{content:"🥇 "}
+.leadlink:hover{text-decoration-style:solid}
 
 /* ===================== BÁO CÁO NHANH ===================== */
 .qgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:start}
